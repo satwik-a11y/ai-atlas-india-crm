@@ -1,0 +1,41 @@
+name: Bluesky Social Schedule
+
+on:
+  schedule:
+    # Run every 4 hours
+    - cron: '0 */4 * * *'
+  workflow_dispatch:
+
+jobs:
+  social-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install atproto python-dotenv
+
+      - name: Publish queued social posts
+        env:
+          BLUESKY_HANDLE: ${{ secrets.BLUESKY_HANDLE }}
+          BLUESKY_APP_PASSWORD: ${{ secrets.BLUESKY_APP_PASSWORD }}
+          SITE_BASE_URL: ${{ secrets.SITE_BASE_URL || 'https://crm.aiatlasindia.com' }}
+        run: |
+          python engine/social.py publish-queue
+
+      - name: Ingest mentions & queue suggested replies for human review
+        env:
+          BLUESKY_HANDLE: ${{ secrets.BLUESKY_HANDLE }}
+          BLUESKY_APP_PASSWORD: ${{ secrets.BLUESKY_APP_PASSWORD }}
+          SITE_BASE_URL: ${{ secrets.SITE_BASE_URL || 'https://crm.aiatlasindia.com' }}
+        run: |
+          python engine/social.py fetch-mentions

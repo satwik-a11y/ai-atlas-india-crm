@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+
+# Environment Variables & Secrets (CRITICAL: NEVER COMMIT)
+.env
+.env.local
+.env.*.local
+
+# Database storage
+data/
+*.db
+*.db-journal
+
+# Build output
+dist/
+
+# Test and runtime artifacts
+coverage/
+*.log
+.npm/
+.pytest_cache/

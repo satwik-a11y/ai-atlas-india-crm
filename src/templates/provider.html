@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ provider.name }} — Question-Driven CRM Review &amp; MSME Guide</title>
+  <meta name="description" content="Independent review and real customer questions answered for {{ provider.name }}: pricing in rupees, WhatsApp API, Tally sync, limitations, and expert verification.">
+  <link rel="stylesheet" href="/style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    "name": "{{ provider.name }}",
+    "category": "{{ provider.category or 'CRM Software' }}",
+    "url": "{{ provider.official_website or provider.source_url or 'https://crm.aiatlasindia.com' }}"
+  }
+  </script>
+</head>
+<body>
+  <header class="atlas-header">
+    <a href="/" class="logo">AI Atlas India <span style="color:#2563eb;">CRM</span></a>
+    <nav>
+      <a href="/">Comparison Table</a>
+      <a href="/about.html">About &amp; Disclosures</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="breadcrumb">
+      <a href="/">&larr; Back to CRM comparison table</a>
+    </div>
+
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem; margin-bottom: 1rem;">
+      <div>
+        <h1 style="margin-bottom: 0.25rem;">{{ provider.name }}</h1>
+        <p style="color: var(--text-muted); font-size: 1.05rem;">
+          {{ provider.category or "Sales Automation & CRM Platform" }}
+          {% if provider.official_website %}
+          &middot; <a href="{{ provider.official_website }}" target="_blank" rel="noopener nofollow" style="color: var(--accent); font-weight: 600;">Official Website &rarr;</a>
+          {% endif %}
+        </p>
+      </div>
+      <div>
+        {% if provider.india_pricing_inr %}
+        <div style="background: #ffffff; border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1.25rem; text-align: right;">
+          <div style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Starting Base Price</div>
+          <div style="font-size: 1.5rem; font-weight: 800; color: #16a34a;">&#8377;{{ provider.india_pricing_inr }}<span style="font-size: 0.85rem; font-weight: 500; color: var(--text-muted);"> / user / mo</span></div>
+          <div style="font-size: 0.75rem; color: #64748b;">{{ "Includes 18% GST" if provider.gst_inclusive else "Excludes 18% GST" }}</div>
+        </div>
+        {% else %}
+        <div style="background: #ffffff; border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1.25rem; text-align: right;">
+          <div style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Pricing Status</div>
+          <div style="font-size: 1.1rem; font-weight: 700; color: #b45309;">Quote Required / USD</div>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if provider.vyohm_owned %}
+    <div class="vyohm-disclosure">
+      <strong>Ownership Disclosure:</strong> Owned by Vyohm, the company that runs this site.
+      This product is evaluated using the exact same objective criteria as every other provider on AI Atlas India.
+    </div>
+    {% endif %}
+
+    <!-- A. Provider Overview Card -->
+    <div class="provider-overview-card">
+      <h2 style="font-size: 1.25rem; margin-top: 0; margin-bottom: 0.75rem;">Overview &amp; Practical Business Fit</h2>
+      <p style="margin-bottom: 0.75rem;">
+        {{ provider.description or (provider.name + " provides customer relationship management, sales pipeline tracking, and communication automation tools designed for expanding sales teams.") }}
+      </p>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 1rem; font-size: 0.95rem;">
+        <div style="background: #f8fafc; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border);">
+          <strong>WhatsApp Business API:</strong><br>
+          {{ "✅ Native Cloud API Supported" if provider.whatsapp_api else "⚠️ 3rd Party Connector / Link Only" }}
+        </div>
+        <div style="background: #f8fafc; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border);">
+          <strong>Tally / GST Invoicing:</strong><br>
+          {{ "✅ Automated Ledger / Voucher Sync" if provider.tally_integration else "⚠️ Manual CSV / Excel Export Only" }}
+        </div>
+        <div style="background: #f8fafc; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border);">
+          <strong>AI Capabilities:</strong><br>
+          {{ "✅ Verified Predictive AI Tools" if provider.real_ai_features else "⚠️ Rule-based automation / Unverified" }}
+        </div>
+        <div style="background: #f8fafc; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border);">
+          <strong>Free Plan / Evaluation:</strong><br>
+          {{ "✅ Permanent Free Tier Available" if provider.free_tier else "ℹ️ 14-Day Free Evaluation Trial" }}
+        </div>
+      </div>
+    </div>
+
+    <!-- B. Questions Small Businesses Are Asking (MAIN FOCUS) -->
+    <section class="faq-section">
+      <div class="faq-section-header">
+        <h2 style="font-size: 1.5rem; margin-bottom: 0.25rem;">Questions Small Businesses Are Asking About {{ provider.name }}</h2>
+        <p style="color: var(--text-muted); font-size: 0.95rem;">
+          Discovered and prioritized from real community discussions on YouTube, Hacker News, Stack Exchange, and Bluesky. Every factual claim is researched against official vendor documentation.
+        </p>
+      </div>
+
+      {% if qaList and qaList.length > 0 %}
+        {% for qa in qaList %}
+        <details class="faq-card"{% if loop.index <= 2 %} open{% endif %}>
+          <summary class="faq-summary">
+            <span class="faq-question-title">
+              <span style="color: var(--accent); font-weight: 800;">Q{{ loop.index }}:</span>
+              {{ qa.question_text }}
+            </span>
+            <span class="faq-badge-container">
+              {% if qa.is_verified %}
+              <span class="badge-verified-expert">
+                ✅ Verified by expert &middot; {{ qa.expert_name }}
+              </span>
+              {% else %}
+              <span class="badge-ai">
+                🤖 AI-generated &middot; Awaiting expert review
+              </span>
+              {% endif %}
+            </span>
+          </summary>
+
+          <div class="faq-body">
+            <div class="faq-answer-text">
+              {{ qa.answer_html | safe }}
+            </div>
+
+            {% if qa.sources and qa.sources.length > 0 %}
+            <div class="faq-sources-list">
+              <strong>Supporting Official Sources &amp; Documentation:</strong>
+              <ul>
+                {% for s in qa.sources %}
+                <li>
+                  &bull; <a href="{{ s.url }}" target="_blank" rel="noopener nofollow">{{ s.title or s.url }}</a>
+                  {% if s.snippet %}<span style="color: #64748b; font-size: 0.85rem;"> &mdash; &ldquo;{{ s.snippet }}&rdquo;</span>{% endif %}
+                </li>
+                {% endfor %}
+              </ul>
+            </div>
+            {% endif %}
+
+            <div class="faq-meta-footer">
+              <div>
+                <span>Researched on: <strong>{{ qa.research_date }}</strong></span>
+                {% if qa.is_verified and qa.expert_date %}
+                <span style="margin-left: 1rem;">Expert reviewed on: <strong>{{ qa.expert_date }}</strong></span>
+                {% endif %}
+              </div>
+              <div>
+                <span style="font-size: 0.8rem; color: #64748b;">
+                  Source: {{ qa.source_platform or qa.original_source }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </details>
+        {% endfor %}
+      {% else %}
+        <div style="background: #ffffff; border: 1px dashed var(--border); border-radius: 8px; padding: 2rem; text-align: center; color: var(--text-muted);">
+          <p>No community questions generated yet for {{ provider.name }}.</p>
+          <p style="font-size: 0.85rem;">Run <code>node src/cli.js provider-faq research {{ provider.slug }}</code> to discover questions and generate answers.</p>
+        </div>
+      {% endif %}
+    </section>
+
+    <!-- C. Provider Specifications & Technical Details -->
+    <div class="provider-specs-card">
+      <h2 style="font-size: 1.25rem; margin-top: 0; margin-bottom: 1rem;">Verified Specifications &amp; Plan Matrix</h2>
+      <dl class="provider-facts" style="border: none; padding: 0; margin: 0;">
+        <dt>Official Website</dt>
+        <dd>
+          {% if provider.official_website or provider.source_url %}
+          <a href="{{ provider.official_website or provider.source_url }}" target="_blank" rel="noopener nofollow">{{ provider.official_website or provider.source_url }}</a>
+          {% else %}
+          Not officially confirmed
+          {% endif %}
+        </dd>
+
+        <dt>Monthly Pricing (India)</dt>
+        <dd>
+          {% if provider.india_pricing_inr %}
+          &#8377;{{ provider.india_pricing_inr }} / user / month (Excl. 18% GST)
+          {% else %}
+          USD pricing or quote required for Indian buyers
+          {% endif %}
+        </dd>
+
+        <dt>GST Treatment</dt>
+        <dd>{{ "Price includes 18% GST" if provider.gst_inclusive else "Price excludes GST &mdash; 18% added at checkout (ITC eligible)" }}</dd>
+
+        <dt>WhatsApp Business API</dt>
+        <dd>{{ "✅ Officially Supported (Native Meta Cloud API)" if provider.whatsapp_api else "❌ Not natively supported (3rd party webhook or wa.me link only)" }}</dd>
+
+        <dt>Tally Prime &amp; Invoicing</dt>
+        <dd>{{ "✅ Supported (Automated Sync Connector)" if provider.tally_integration else "❌ Not natively supported (Manual CSV ledger export)" }}</dd>
+
+        <dt>Indian Language Support</dt>
+        <dd>{{ "✅ Supported (Hindi &amp; Regional language options)" if provider.indian_lang_support else "❌ English only" }}</dd>
+
+        <dt>Artificial Intelligence</dt>
+        <dd>{{ "✅ Independently verified predictive AI tools" if provider.real_ai_features else "⚠️ Rule-based conditional automation only" }}</dd>
+      </dl>
+
+      {% if provider.source_url %}
+      <p class="source-note" style="margin-top: 1.5rem; font-size: 0.85rem; color: var(--text-muted);">
+        Verified against: <a href="{{ provider.source_url }}" target="_blank" rel="nofollow">{{ provider.source_url }}</a>
+        &middot; Checked: {{ provider.source_checked_at or "date unknown" }}
+      </p>
+      {% endif %}
+    </div>
+
+    <p style="margin-top: 2.5rem;"><a href="/">&larr; Back to comparison table</a></p>
+  </main>
+
+  {% include "footer.html" %}
+</body>
+</html>

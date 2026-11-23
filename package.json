@@ -1,0 +1,55 @@
+{
+  "name": "aiatlas-crm",
+  "version": "1.0.0",
+  "description": "AI Atlas India — CRM section (crm.aiatlasindia.com) for Vyohm AI Private Limited",
+  "main": "src/cli.js",
+  "scripts": {
+    "start": "node src/serve.js",
+    "seed": "node src/db/seed.js",
+    "test": "jest --runInBand",
+    "build": "node src/build.js",
+    "import-draft": "node src/cli.js import-draft",
+    "record-review": "node src/cli.js record-review",
+    "publish": "node src/cli.js publish",
+    "collect": "node src/cli.js collect",
+    "purge": "node src/cli.js purge",
+    "generate-drafts": "node src/cli.js generate-drafts",
+    "check-facts": "node src/cli.js check-facts",
+    "send-review": "node src/cli.js send-review",
+    "changelog": "node src/cli.js changelog",
+    "review-server": "node src/cli.js review-server",
+    "social": "node src/cli.js social",
+    "questions": "node src/cli.js questions",
+    "draft": "node src/cli.js draft"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/tests/**/*.test.js"
+    ]
+  },
+  "keywords": [
+    "crm",
+    "india",
+    "msme",
+    "ai",
+    "aiatlasindia",
+    "bluesky",
+    "atproto"
+  ],
+  "author": "Vyohm AI Private Limited",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@ltd/j-toml": "^1.38.0",
+    "dotenv": "^17.3.1",
+    "nunjucks": "^3.2.4",
+    "resend": "^6.9.3",
+    "sql.js": "^1.17.0"
+  },
+  "devDependencies": {
+    "jest": "^30.5.2"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true
+  }
+}

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ site.name }}</title>
+  <meta name="description" content="{{ site.description }}">
+  <link rel="stylesheet" href="/style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "{{ site.name }}",
+    "description": "{{ site.description }}",
+    "url": "{{ site.baseUrl }}"
+  }
+  </script>
+</head>
+<body>
+  <header class="atlas-header">
+    <a href="/" class="logo">AI Atlas India <span style="color:#2563eb;">CRM</span></a>
+    <nav>
+      <a href="/">Comparison Table</a>
+      <a href="/about.html">About &amp; Disclosures</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>AI CRM Tools for Indian MSMEs</h1>
+    <p class="spreadsheet-warning">
+      <strong>Important advice for small businesses:</strong> {{ india.spreadsheetNote }}
+    </p>
+
+    <div class="table-container">
+      <table class="provider-table">
+        <thead>
+          <tr>
+            <th>Provider</th>
+            <th>Monthly Price (&#8377;)</th>
+            <th>GST Incl.</th>
+            <th>WhatsApp API</th>
+            <th>Tally / GST</th>
+            <th>Indian Languages</th>
+            <th>Real AI</th>
+            <th>Source Checked</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in providers %}
+          <tr{% if p.vyohm_owned %} class="vyohm-owned"{% endif %}>
+            <td>
+              <a href="/providers/{{ p.slug }}.html" style="font-weight: 600; text-decoration: none; color: #2563eb;">{{ p.name }}</a>
+              {% if p.vyohm_owned %}
+              <span class="vyohm-label">Owned by Vyohm, the company that runs this site</span>
+              {% endif %}
+            </td>
+            <td>{% if p.india_pricing_inr %}&#8377;{{ p.india_pricing_inr }}{% else %}Not listed for India{% endif %}</td>
+            <td>{{ "Yes" if p.gst_inclusive else "No (add 18%)" }}</td>
+            <td>{{ "✅ Yes" if p.whatsapp_api else "❌ No" }}</td>
+            <td>{{ "✅ Yes" if p.tally_integration else "❌ No" }}</td>
+            <td>{{ "✅ Yes" if p.indian_lang_support else "❌ No" }}</td>
+            <td>
+              {% if p.real_ai_features %}
+              <span class="badge-verified">Verified</span>
+              {% else %}
+              <span style="color: #64748b;">Claimed</span>
+              {% endif %}
+            </td>
+            <td style="color: #64748b; font-size: 0.85rem;">{{ p.source_checked_at or "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if comparisons and comparisons.length > 0 %}
+    <section style="margin-top: 3.5rem;">
+      <h2 style="font-size: 1.5rem; margin-bottom: 0.5rem; color: #0f172a;">Verified CRM Comparisons &amp; Research</h2>
+      <p style="color: var(--text-muted); font-size: 0.95rem; margin-bottom: 1.5rem;">
+        In-depth, head-to-head CRM comparisons researched by Gemini against official documentation and independently verified by Indian CRM experts.
+      </p>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem;">
+        {% for c in comparisons %}
+        <div style="background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.04); display: flex; flex-direction: column; justify-content: space-between;">
+          <div>
+            <div style="font-size: 0.8rem; color: #15803d; font-weight: 700; text-transform: uppercase; margin-bottom: 0.35rem;">
+              &check; Verified Comparison &middot; {{ c.research_date }}
+            </div>
+            <h3 style="font-size: 1.15rem; margin: 0.25rem 0 0.5rem 0; line-height: 1.4;">
+              <a href="/comparisons/{{ c.slug }}.html" style="color: #0f172a; text-decoration: none;">{{ c.title }}</a>
+            </h3>
+            <p style="font-size: 0.9rem; color: #475569; margin: 0.5rem 0 1rem 0;">
+              <strong>Requirement:</strong> {{ c.business_requirement }}
+            </p>
+          </div>
+          <div>
+            <a href="/comparisons/{{ c.slug }}.html" style="color: #2563eb; font-weight: 600; font-size: 0.95rem; text-decoration: underline;">
+              Read Full Comparison &amp; Evidence &rarr;
+            </a>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if questions and questions.length > 0 %}
+    <section style="margin-top: 3rem;">
+      <h2 style="font-size: 1.5rem; margin-bottom: 0.5rem; color: #0f172a;">Expert CRM Buying Guides</h2>
+      <ul style="list-style: none; padding: 0; margin-top: 1rem;">
+        {% for q in questions %}
+        <li style="margin-bottom: 0.75rem; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem 1rem;">
+          <a href="/questions/{{ q.slug }}.html" style="color: #2563eb; font-weight: 600; font-size: 1.05rem; text-decoration: none;">
+            {{ q.title }}
+          </a>
+          <span style="color: var(--text-muted); font-size: 0.85rem; margin-left: 0.5rem;">&middot; Verified by {{ q.expert_name }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </main>
+
+  {% include "footer.html" %}
+</body>
+</html>

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>About &amp; Transparency — AI Atlas India CRM</title>
+  <meta name="description" content="Who built AI Atlas India, our verified independent reviewers, how Gemini AI and human experts collaborate, and commercial disclosures.">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="atlas-header">
+    <a href="/" class="logo">AI Atlas India <span style="color:#2563eb;">CRM</span></a>
+    <nav>
+      <a href="/">Comparison Table</a>
+      <a href="/about.html">About &amp; Transparency</a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>About AI Atlas India — CRM</h1>
+
+    <section id="ownership">
+      <h2>1. Who Built AI Atlas India &amp; Ownership</h2>
+      <p>AI Atlas India is owned by Vyohm AI Private Limited, which also sells AI products. We cover every provider, Vyohm included, by the same rules.</p>
+      <p>Built as an objective, public-interest resource for Indian MSMEs, the CRM section delivers factual software evaluations focusing on Indian rupee (₹) pricing, GST compliance, WhatsApp API integrations, and Tally compatibility.</p>
+    </section>
+
+    <section id="commercial-relationships">
+      <h2>2. Commercial Relationships &amp; Disclosures</h2>
+      <p>Vyohm's own products (<a href="https://wotbot.ai" rel="nofollow">wotbot.ai</a>, <a href="https://shotbot.ai" rel="nofollow">shotbot.ai</a>) are labelled <strong>"Owned by Vyohm, the company that runs this site"</strong> wherever they appear. They receive no preferential ranking, no paid placement, and no affiliate commission.</p>
+      <p>We do not accept sponsored rankings, vendor referral kickbacks, or affiliate commissions. Every tool is judged strictly against the same objective criteria.</p>
+    </section>
+
+    <section id="independent-expert">
+      <h2>3. Independent Expert Reviewer</h2>
+      <p>All published evaluations and comparisons must receive explicit written consent and factual review from an independent industry expert.</p>
+      <div class="expert-card" style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; background: #f8fafc; margin-top: 12px;">
+        <h3 style="margin-top:0;">Suresh Patel (@suresh_crm)</h3>
+        <p><strong>Credentials &amp; Role:</strong> Independent CRM &amp; Sales Operations Consultant with over 12 years of hands-on experience advising Indian MSMEs, traders, and manufacturing units across Mumbai, Ahmedabad, and Bengaluru.</p>
+        <p><strong>Expertise:</strong> TallyPrime / Tally ERP 9 accounting pipelines, GST e-invoicing workflows, official Meta WhatsApp Business API rollouts, and Zoho/Salesforce customization.</p>
+        <p><strong>Reviewer Independence:</strong> Suresh Patel holds no equity, executive role, or commercial interest in Vyohm AI Private Limited or any covered CRM provider.</p>
+      </div>
+    </section>
+
+    <section id="ai-usage">
+      <h2>4. How AI is Used (Discovery, Filtering &amp; Drafting)</h2>
+      <p>We believe in full transparency regarding how artificial intelligence is integrated into our editorial process:</p>
+      <ul>
+        <li><strong>Question Discovery &amp; Intent Understanding:</strong> We collect community inquiries from public sources (such as Hacker News and Stack Exchange). Google's <strong>Gemini API</strong> processes and classifies questions based on Indian MSME relevance, ₹ pricing intent, and Tally/WhatsApp needs.</li>
+        <li><strong>Research Synthesis &amp; Drafting:</strong> Gemini assists editors by synthesizing initial answer drafts strictly grounded in verified database provider records.</li>
+        <li><strong>Zero Hallucination Safeguard:</strong> Generative AI output is never published directly. It is checked programmatically against database ground-truth records before an expert even sees it.</li>
+      </ul>
+    </section>
+
+    <section id="human-verification">
+      <h2>5. How Human Experts Verify &amp; Approve Answers</h2>
+      <p>Every answer goes through a mandatory human-in-the-loop review workflow:</p>
+      <ol>
+        <li><strong>Automated Fact-Check:</strong> The system verifies provider claims against official source records checked within 30 days.</li>
+        <li><strong>Private Expert Invitation:</strong> The independent reviewer receives a private, time-limited 48-hour access token via email.</li>
+        <li><strong>Expert Review &amp; Edits:</strong> The reviewer evaluates the draft, corrects any technical nuances, reviews before-and-after diffs, and submits explicit written consent.</li>
+        <li><strong>Publish Gate:</strong> The publishing engine enforces strict gate checks (maximum 20 answers hard cap, quote brevity, and verified consent) before static HTML generation.</li>
+      </ol>
+    </section>
+
+    <section id="social-bot-disclosure">
+      <h2>6. Social Media &amp; Automated Account Transparency</h2>
+      <p>AI Atlas India maintains an official presence on the AT Protocol / Bluesky network:</p>
+      <ul>
+        <li><strong>Official Handle:</strong> <a href="https://bsky.app/profile/aiatlasindia.bsky.social" target="_blank" rel="noopener">@aiatlasindia.bsky.social</a></li>
+        <li><strong>Automated Account Label:</strong> This Bluesky account is officially declared and labelled as an <strong>Automated Account (Bot)</strong>.</li>
+        <li><strong>Automated Posting:</strong> When new verified answers pass the human expert publishing gate, notifications are queued and posted automatically via the AT Protocol API.</li>
+        <li><strong>No Human Impersonation:</strong> We never misrepresent automated posting as human activity. Furthermore, automated follows, likes, reposts, and direct messages are strictly forbidden by system policy; all mention responses require human editorial approval before delivery.</li>
+      </ul>
+    </section>
+
+    <section id="spreadsheet-test">
+      <h2>7. When a Spreadsheet is Enough</h2>
+      <p>{{ spreadsheetNote }}</p>
+      <p>A CRM subscription you don't need is money wasted. We encourage Indian founders to stick with a spreadsheet until lead volume and multi-agent coordination genuinely demand software automation.</p>
+    </section>
+
+    <section id="pricing-gst">
+      <h2>8. Pricing and GST Notes</h2>
+      <p>{{ gstNote }}</p>
+      <p>{{ whatsappApiNote }}</p>
+      <p>{{ tallyNote }}</p>
+    </section>
+  </main>
+
+  {% include "footer.html" %}
+</body>
+</html>

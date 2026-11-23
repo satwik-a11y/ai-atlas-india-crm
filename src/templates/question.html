@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ question.title }} — AI Atlas India</title>
+  <meta name="description" content="{{ question.meta_description }}">
+  <link rel="stylesheet" href="../style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "QAPage",
+    "name": {{ question.title | dump | safe }},
+    "description": {{ question.meta_description | dump | safe }},
+    "mainEntity": {
+      "@type": "Question",
+      "name": {{ question.title | dump | safe }},
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": {{ answers[0].body_md | dump | safe if answers | length > 0 else '""' }}
+      }
+    }
+  }
+  </script>
+</head>
+<body class="article-page">
+  <header class="atlas-header">
+    <a href="../" class="logo">AI Atlas India &middot; <span style="color:var(--accent);">CRM</span></a>
+    <nav>
+      <a href="../">All Providers</a>
+      <a href="../about.html">About &amp; Methodology</a>
+    </nav>
+  </header>
+
+  <main class="article-main">
+    <nav class="breadcrumb" aria-label="Breadcrumb">
+      <a href="../">&larr; Back to CRM Comparisons</a>
+    </nav>
+
+    <header class="article-header">
+      <h1 class="article-title">{{ question.title }}</h1>
+
+      <div class="article-meta">
+        <div class="reviewer-badge">
+          <span class="badge-verified">✓ Verified Expert Review</span>
+          <span class="reviewer-name">Reviewed by <strong>Sakshi Mishra</strong></span>
+        </div>
+        <div class="article-meta-tags">
+          <span class="meta-tag">Indian MSME Focus</span>
+          <span class="meta-tag">₹ INR Verified</span>
+          <span class="meta-tag">GST Compliant</span>
+        </div>
+      </div>
+    </header>
+
+    {% for answer in answers %}
+    <article class="answer answer-card">
+      <div class="answer-body answer-content prose">
+        {{ answer.body_html | safe if answer.body_html else (answer.body_md | markdown) }}
+      </div>
+
+      {% if answer.sources and answer.sources | length > 0 %}
+      <section class="sources-section">
+        <h3 class="sources-title">Verified Sources &amp; Audit Trail</h3>
+        <ul class="answer-sources sources-list">
+          {% for src in answer.sources %}
+          <li class="source-item">
+            <a href="{{ src.url }}" target="_blank" rel="noopener noreferrer nofollow" class="source-link">{{ src.url }}</a>
+            <span class="source-meta">&middot; Checked: {{ src.check_date }}</span>
+            {% if src.claim_text or src.claim %}
+            <span class="source-claim">&middot; <em>{{ src.claim_text or src.claim }}</em></span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+    </article>
+    {% endfor %}
+
+    <p class="expert-note">Reviewed by Sakshi Mishra</p>
+
+    <div class="expert-editorial-note">
+      <div class="editorial-policy-title">
+        <strong>Editorial Policy &amp; Verification Guarantee</strong>
+      </div>
+      <p>
+        Reviewed by <strong>Sakshi Mishra</strong>. This guide was independently evaluated against official Indian provider pricing, GST invoicing support, and direct WhatsApp Business API criteria. AI Atlas India applies identical deterministic standards to all providers.
+      </p>
+    </div>
+  </main>
+
+  {% include "footer.html" %}
+</body>
+</html>

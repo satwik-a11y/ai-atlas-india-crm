@@ -1,0 +1,24 @@
+[site]
+name        = "AI Atlas India — CRM"
+baseUrl     = "https://crm.aiatlasindia.com"
+description = "Independent comparison of AI CRM and sales tools for Indian MSMEs."
+locale      = "en-IN"
+currency    = "INR"
+maxPublished = 20
+
+[india]
+gstNote          = "Prices shown are base monthly prices excluding 18% GST unless stated."
+whatsappApiNote  = "WhatsApp Business API support means direct integration with the official Meta API, not third-party workarounds."
+tallyNote        = "Tally/GST integration means the CRM can push invoices to Tally ERP 9 or TallyPrime."
+spreadsheetNote  = "Before buying any CRM: if you have fewer than 50 leads/month and one salesperson, a spreadsheet is probably enough."
+
+[owner]
+name       = "Vyohm AI Private Limited"
+disclosure = "AI Atlas India is owned by Vyohm AI Private Limited, which also sells AI products. We cover every provider, Vyohm included, by the same rules."
+vyohmLabel = "Owned by Vyohm, the company that runs this site"
+
+[db]
+path = "./data/atlas.db"
+
+[build]
+outDir = "./dist"
