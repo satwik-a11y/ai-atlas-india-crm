@@ -5,7 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ question.title }} — AI Atlas India</title>
   <meta name="description" content="{{ question.meta_description }}">
-  <link rel="stylesheet" href="../style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/style.css">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -23,14 +27,8 @@
   }
   </script>
 </head>
-<body class="article-page">
-  <header class="atlas-header">
-    <a href="../" class="logo">AI Atlas India &middot; <span style="color:var(--accent);">CRM</span></a>
-    <nav>
-      <a href="../">All Providers</a>
-      <a href="../about.html">About &amp; Methodology</a>
-    </nav>
-  </header>
+<body class="article-page" data-section="crm">
+  {% include "header.html" %}
 
   <main class="article-main">
     <nav class="breadcrumb" aria-label="Breadcrumb">

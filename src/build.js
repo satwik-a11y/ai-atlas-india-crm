@@ -5,21 +5,65 @@ const fs        = require('fs');
 const TOML      = require('@ltd/j-toml');
 const { renderMarkdown } = require('./utils/markdown');
 const { getDb } = require('./db/db');
+const { resolveProviderSpecs } = require('./utils/specs');
 
-async function build() {
+async function build(options = {}) {
   const cfgRaw = fs.readFileSync(path.resolve(__dirname, '../config.toml'), 'utf8');
   const cfg    = TOML.parse(cfgRaw, { bigint: false });
-  const outDir = path.resolve(__dirname, '../', cfg.build.outDir);
+  const configuredOutDir = path.resolve(__dirname, '../', cfg.build.outDir);
+  const outDir = options.outDir || process.env.ATLAS_BUILD_OUT_DIR || configuredOutDir;
 
+  // Safety check: ensure outDir is within workspace or a temp directory
+  const rootDir = path.resolve(__dirname, '..');
+  const isInsideRoot = outDir.startsWith(rootDir);
+  const isInsideTmp = outDir.startsWith(require('os').tmpdir());
+  if (!isInsideRoot && !isInsideTmp) {
+    throw new Error(`Unsafe outDir rejected: ${outDir}`);
+  }
+
+  // Ensure directories exist
   fs.mkdirSync(outDir, { recursive: true });
-  fs.mkdirSync(path.join(outDir, 'providers'), { recursive: true });
-  fs.mkdirSync(path.join(outDir, 'questions'), { recursive: true });
-  fs.mkdirSync(path.join(outDir, 'comparisons'), { recursive: true });
+  const providersDir = path.join(outDir, 'providers');
+  const questionsDir = path.join(outDir, 'questions');
+  const comparisonsDir = path.join(outDir, 'comparisons');
+  const kitDir = path.join(outDir, 'kit');
+
+  // Clean stale generated HTML files from subdirectories to avoid orphaned pages
+  const cleanSubdir = (dirPath) => {
+    if (fs.existsSync(dirPath)) {
+      const files = fs.readdirSync(dirPath);
+      for (const f of files) {
+        if (f.endsWith('.html')) {
+          try { fs.unlinkSync(path.join(dirPath, f)); } catch (_) {}
+        }
+      }
+    } else {
+      fs.mkdirSync(dirPath, { recursive: true });
+    }
+  };
+
+  cleanSubdir(providersDir);
+  cleanSubdir(questionsDir);
+  cleanSubdir(comparisonsDir);
+  fs.mkdirSync(kitDir, { recursive: true });
 
   // Copy CSS stylesheet to dist
   const cssSrc = path.resolve(__dirname, 'templates/style.css');
   if (fs.existsSync(cssSrc)) {
     fs.copyFileSync(cssSrc, path.join(outDir, 'style.css'));
+  }
+
+  // Copy official branding kit assets to dist and dist/kit
+  const kitTokens = path.resolve(__dirname, '../aiatlasindia-kit/tokens.css');
+  if (fs.existsSync(kitTokens)) {
+    fs.copyFileSync(kitTokens, path.join(outDir, 'tokens.css'));
+    fs.copyFileSync(kitTokens, path.join(outDir, 'kit', 'tokens.css'));
+  }
+
+  const kitLogo = path.resolve(__dirname, '../aiatlasindia-kit/logo.svg');
+  if (fs.existsSync(kitLogo)) {
+    fs.copyFileSync(kitLogo, path.join(outDir, 'logo.svg'));
+    fs.copyFileSync(kitLogo, path.join(outDir, 'kit', 'logo.svg'));
   }
 
   const env = nunjucks.configure(path.resolve(__dirname, 'templates'), { autoescape: true });
@@ -29,7 +73,8 @@ async function build() {
   });
 
   const db          = await getDb();
-  const providers   = db.prepare('SELECT * FROM providers ORDER BY name').all();
+  // Only published providers appear in the public comparison table and index
+  const providers   = db.prepare("SELECT * FROM providers WHERE status = 'published' ORDER BY name").all();
   const questions   = db.prepare("SELECT * FROM questions WHERE status = 'published'").all();
   let comparisons = [];
   try {
@@ -68,6 +113,18 @@ async function build() {
 
   for (const provider of providers) {
     let qaList = [];
+    let specs = null;
+    try {
+      const claims = db.prepare('SELECT * FROM provider_claims WHERE provider_id = ?').all(provider.id);
+      let report = null;
+      try {
+        report = db.prepare('SELECT * FROM provider_research_reports WHERE provider_id = ?').get(provider.id);
+      } catch (_) {}
+      specs = resolveProviderSpecs(provider, claims, report);
+    } catch (_) {
+      specs = resolveProviderSpecs(provider, [], null);
+    }
+
     try {
       // Query provider answers, joining questions and associations
       // Strict rule: REJECTED answers must never appear publicly!
@@ -122,7 +179,7 @@ async function build() {
 
     fs.writeFileSync(
       path.join(outDir, 'providers', `${provider.slug}.html`),
-      nunjucks.render('provider.html', { ...baseCtx, provider, qaList })
+      nunjucks.render('provider.html', { ...baseCtx, provider, qaList, specs })
     );
   }
 

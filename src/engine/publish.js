@@ -10,7 +10,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { getDb } = require('../db/db');
+const { getDb, resetDb } = require('../db/db');
 const { runPublishGate } = require('../publish-gate');
 const { build } = require('../build');
 
@@ -111,6 +111,9 @@ async function publish(questionId) {
       if (pyResult.stdout) {
         console.log(pyResult.stdout.trim());
       }
+      if (pyResult.status === 0) {
+        resetDb();
+      }
     }
   } catch (err) {
     console.warn('[Social Trigger Warning] Could not invoke social queue generator:', err.message);
@@ -184,7 +187,76 @@ async function publishComparison(comparisonId) {
   return { success: true, comparisonId: compId, status: 'published' };
 }
 
+/**
+ * Publishes an approved provider to the public directory and comparison table.
+ * Enforces strict expert verification gates:
+ * - Provider must exist and be in 'researched' status.
+ * - Provider must have at least 1 verified claim in provider_claims.
+ * - No claims can be 'rejected' or 'pending'.
+ * - Requires explicit expert/admin actor.
+ *
+ * @param {number|string} providerId
+ * @param {string} actor
+ * @returns {Promise<object>}
+ */
+async function publishProvider(providerId, actor = 'Sakshi Mishra') {
+  if (!providerId) throw new Error('providerId is required.');
+  const pId = Number(providerId);
+
+  const db = await getDb();
+  const provider = db.prepare('SELECT * FROM providers WHERE id = ?').get(pId);
+  if (!provider) throw new Error(`Provider #${pId} not found.`);
+
+  // Guard 1: Provider cannot be 'test' or 'archived'
+  if (provider.status === 'test') {
+    throw new Error(`Cannot publish test provider #${pId} ('${provider.name}').`);
+  }
+  if (provider.status === 'archived') {
+    throw new Error(`Cannot publish archived provider #${pId} ('${provider.name}'). Unarchive first.`);
+  }
+
+  // Guard 2: Must be researched
+  if (provider.status === 'discovered') {
+    throw new Error(`Provider #${pId} ('${provider.name}') is still in 'discovered' status. Automated or manual research must be completed first.`);
+  }
+
+  // Guard 3: Check claims verification
+  const claims = db.prepare('SELECT * FROM provider_claims WHERE provider_id = ?').all(pId);
+  if (claims.length === 0) {
+    throw new Error(`Provider #${pId} ('${provider.name}') has 0 documented claims. Cannot publish without evidence-backed claims.`);
+  }
+
+  const pendingClaims = claims.filter(c => c.expert_status === 'pending');
+  if (pendingClaims.length > 0) {
+    throw new Error(`Cannot publish provider '${provider.name}': Claim #${pendingClaims[0].id} is still pending expert review: "${pendingClaims[0].claim_text}".`);
+  }
+
+  const rejectedClaims = claims.filter(c => c.expert_status === 'rejected');
+  if (rejectedClaims.length > 0) {
+    throw new Error(`Cannot publish provider '${provider.name}': Claim #${rejectedClaims[0].id} was rejected by expert: "${rejectedClaims[0].claim_text}".`);
+  }
+
+  const approvedClaims = claims.filter(c => c.expert_status === 'approved');
+  if (approvedClaims.length === 0) {
+    throw new Error(`Cannot publish provider '${provider.name}': No approved claims found.`);
+  }
+
+  // Update status to published
+  const now = new Date().toISOString();
+  db.prepare("UPDATE providers SET status = 'published', source_checked_at = date('now') WHERE id = ?").run(pId);
+
+  db.prepare(`
+    INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor)
+    VALUES ('provider', ?, 'published', ?, ?)
+  `).run(pId, JSON.stringify({ previous_status: provider.status, published_at: now }), actor);
+
+  console.log(`✅ Provider #${pId} ('${provider.name}') successfully published to comparison table.`);
+  await build();
+  return { success: true, providerId: pId, status: 'published' };
+}
+
 module.exports = {
   publish,
-  publishComparison
+  publishComparison,
+  publishProvider
 };

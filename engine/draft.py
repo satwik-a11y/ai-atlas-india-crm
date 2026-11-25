@@ -160,7 +160,7 @@ class GeminiDraftEngine:
     def __init__(self, db_path=None, client=None):
         self.db_path = db_path or DEFAULT_DB_PATH
         self.api_key = os.getenv('GEMINI_API_KEY')
-        self.model_name = os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')
+        self.model_name = os.getenv('GEMINI_MODEL', 'gemini-3.8-flash')
         self.client = client
         self.is_mock = False
 

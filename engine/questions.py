@@ -219,6 +219,7 @@ class GeminiQuestionEngine:
     def __init__(self, db_path=None, client=None):
         self.db_path = db_path or DEFAULT_DB_PATH
         self.api_key = os.getenv('GEMINI_API_KEY')
+        self.model_name = os.getenv('GEMINI_MODEL', 'gemini-3.8-flash').strip()
         self.client = client
         self.is_mock = False
 
@@ -245,7 +246,7 @@ class GeminiQuestionEngine:
         try:
             from google.genai import types
             response = self.client.models.generate_content(
-                model='gemini-2.5-flash',
+                model=self.model_name,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=SYSTEM_INSTRUCTION,
@@ -472,10 +473,34 @@ class GeminiQuestionEngine:
         conn = get_db_connection(self.db_path)
         cur = conn.cursor()
 
-        print("🔍 Step 1: Ingesting questions from permitted sources (Hacker News & Stack Exchange)...")
+        print("🔍 Step 1: Ingesting questions from permitted sources (Hacker News, Stack Exchange & YouTube)...")
         hn_items = fetch_hackernews_questions(limit=limit_per_source)
         se_items = fetch_stackexchange_questions(limit=limit_per_source)
-        all_raw = hn_items + se_items
+        
+        # Ingest newly collected YouTube discussions from central collected_items
+        yt_items = []
+        try:
+            cur.execute("""
+                SELECT source_id, author, title, body_text, url, published_at
+                FROM collected_items
+                WHERE source = 'youtube'
+                ORDER BY id DESC
+                LIMIT ?
+            """, (limit_per_source * 2,))
+            for row in cur.fetchall():
+                yt_items.append({
+                    "source": "youtube",
+                    "source_id": row[0],
+                    "author": row[1] or "anonymous",
+                    "title": row[2] or "CRM discussion on YouTube",
+                    "body_text": row[3],
+                    "url": row[4],
+                    "source_signal": 25 # Base signal for public YouTube comment
+                })
+        except Exception as e:
+            print(f"[YouTube Ingestion Notice] Could not read collected_items: {e}")
+
+        all_raw = hn_items + se_items + yt_items
 
         # Fallback seed if APIs are temporarily rate-limited or unreachable
         if not all_raw:

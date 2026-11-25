@@ -92,7 +92,7 @@ class ProviderQAEngine:
     def __init__(self, db_path: str = str(DEFAULT_DB_PATH)):
         self.db_path = db_path
         self.api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-        self.model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        self.model_name = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
         self.is_live = bool(self.api_key and not self.api_key.startswith("mock") and len(self.api_key) > 20)
         self.client = None
 

@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ site.name }}</title>
   <meta name="description" content="{{ site.description }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/style.css">
   <script type="application/ld+json">
   {
@@ -16,14 +20,8 @@
   }
   </script>
 </head>
-<body>
-  <header class="atlas-header">
-    <a href="/" class="logo">AI Atlas India <span style="color:#2563eb;">CRM</span></a>
-    <nav>
-      <a href="/">Comparison Table</a>
-      <a href="/about.html">About &amp; Disclosures</a>
-    </nav>
-  </header>
+<body data-section="crm">
+  {% include "header.html" %}
 
   <main>
     <h1>AI CRM Tools for Indian MSMEs</h1>

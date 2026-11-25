@@ -21,3 +21,6 @@ coverage/
 *.log
 .npm/
 .pytest_cache/
+scratch/
+tmp/
+temp/

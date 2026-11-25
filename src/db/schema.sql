@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS providers (
   official_website     TEXT,
   category             TEXT,
   description          TEXT,
+  status               TEXT NOT NULL DEFAULT 'discovered' CHECK(status IN ('discovered','researched','published','archived','test')),
+  research_stage       TEXT NOT NULL DEFAULT 'not_started' CHECK(research_stage IN ('not_started', 'in_progress', 'completed', 'insufficient_evidence', 'failed')),
+  research_completeness REAL NOT NULL DEFAULT 0.0,
   tier                 TEXT CHECK(tier IN ('free','starter','growth','enterprise')),
   india_pricing_inr    INTEGER,
   pricing_model        TEXT,
@@ -178,8 +181,14 @@ CREATE TABLE IF NOT EXISTS provider_claims (
   source_url        TEXT NOT NULL,
   source_title      TEXT,
   evidence_text     TEXT,
+  source_type       TEXT NOT NULL DEFAULT 'official',
+  publication_date  TEXT,
+  date_accessed     TEXT,
+  research_method   TEXT NOT NULL DEFAULT 'gemini_grounded',
+  inference_mode    TEXT NOT NULL DEFAULT 'gemini' CHECK(inference_mode IN ('gemini', 'heuristic_fallback', 'mock')),
+  confidence_score  REAL NOT NULL DEFAULT 0.85,
   research_date     TEXT NOT NULL,
-  research_status   TEXT NOT NULL DEFAULT 'pending' CHECK(research_status IN ('pending', 'supported', 'contradicted', 'not_found', 'needs_manual_check')),
+  research_status   TEXT NOT NULL DEFAULT 'pending' CHECK(research_status IN ('pending', 'supported', 'contradicted', 'not_found', 'needs_manual_check', 'insufficient_evidence', 'outdated', 'needs_manual_review')),
   expert_status     TEXT NOT NULL DEFAULT 'pending' CHECK(expert_status IN ('pending', 'approved', 'corrected', 'rejected')),
   expert_correction TEXT,
   created_at        TEXT NOT NULL DEFAULT (datetime('now')),
@@ -268,3 +277,103 @@ CREATE TABLE IF NOT EXISTS editorial_drafts (
 
 CREATE INDEX IF NOT EXISTS idx_expert_inputs_backlog ON expert_inputs(backlog_id);
 CREATE INDEX IF NOT EXISTS idx_drafts_status ON editorial_drafts(status);
+
+CREATE TABLE IF NOT EXISTS social_publications (
+  id                         INTEGER PRIMARY KEY AUTOINCREMENT,
+  article_type               TEXT NOT NULL CHECK(article_type IN ('question', 'comparison', 'provider_qa', 'provider', 'article')),
+  article_id                 INTEGER NOT NULL,
+  article_title              TEXT NOT NULL,
+  article_url                TEXT NOT NULL,
+  expert_handle              TEXT,
+  expert_approval_ref        TEXT,
+  expert_verification_status TEXT NOT NULL DEFAULT 'EXPERT_VERIFIED',
+  generated_post_text        TEXT,
+  generation_timestamp       TEXT,
+  status                     TEXT NOT NULL CHECK(status IN ('Waiting for expert approval', 'Generating draft', 'Ready for review', 'Published', 'Failed', 'waiting_for_approval', 'generating_draft', 'ready_for_review', 'published', 'failed')) DEFAULT 'Ready for review',
+  bluesky_post_uri           TEXT,
+  bluesky_cid                TEXT,
+  published_at               TEXT,
+  error_details              TEXT,
+  created_at                 TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at                 TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(article_type, article_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_social_pub_status ON social_publications(status);
+CREATE INDEX IF NOT EXISTS idx_social_pub_article ON social_publications(article_type, article_id);
+
+-- ============================================================================
+-- Phase 3: India CRM Market Discovery Engine Candidates
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS discovery_candidates (
+  id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+  name                     TEXT NOT NULL,
+  company_name             TEXT,
+  official_website         TEXT,
+  normalized_domain        TEXT,
+  product_category         TEXT,
+  short_description        TEXT,
+  source_type              TEXT NOT NULL CHECK(source_type IN ('web_search', 'directory', 'youtube', 'community', 'competitor_alternatives')),
+  source_url               TEXT NOT NULL,
+  source_title             TEXT,
+  supporting_excerpt       TEXT,
+  india_relevance_evidence TEXT,
+  whatsapp_indication      INTEGER NOT NULL DEFAULT 0,
+  tally_indication         INTEGER NOT NULL DEFAULT 0,
+  ai_indication            INTEGER NOT NULL DEFAULT 0,
+  pricing_url              TEXT,
+  confidence_score         REAL NOT NULL DEFAULT 0.5,
+  discovery_reason         TEXT,
+  validation_status        TEXT NOT NULL DEFAULT 'needs_review' CHECK(validation_status IN ('qualified', 'needs_review', 'rejected')),
+  rejection_reason         TEXT,
+  duplicate_of_id          INTEGER REFERENCES providers(id),
+  duplicate_provider_name  TEXT,
+  provider_id              INTEGER REFERENCES providers(id),
+  inference_mode           TEXT NOT NULL DEFAULT 'heuristic_fallback' CHECK(inference_mode IN ('gemini', 'heuristic_fallback', 'mock')),
+  first_discovered_at      TEXT NOT NULL DEFAULT (datetime('now')),
+  last_seen_at             TEXT NOT NULL DEFAULT (datetime('now')),
+  source_count             INTEGER NOT NULL DEFAULT 1,
+  metadata_json            TEXT NOT NULL DEFAULT '{}',
+  created_at               TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at               TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_disc_cand_validation ON discovery_candidates(validation_status);
+CREATE INDEX IF NOT EXISTS idx_disc_cand_source ON discovery_candidates(source_type);
+CREATE INDEX IF NOT EXISTS idx_disc_cand_domain ON discovery_candidates(normalized_domain);
+CREATE INDEX IF NOT EXISTS idx_disc_cand_prov ON discovery_candidates(provider_id);
+
+-- ============================================================================
+-- Phase 4: Deep Provider Research Reports
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS provider_research_reports (
+  id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider_id              INTEGER NOT NULL REFERENCES providers(id),
+  executive_summary        TEXT,
+  company_overview         TEXT,
+  pricing_plans_json       TEXT NOT NULL DEFAULT '[]',
+  crm_features_json        TEXT NOT NULL DEFAULT '{}',
+  whatsapp_integration     TEXT,
+  tally_integration        TEXT,
+  ai_capabilities          TEXT,
+  security_compliance      TEXT,
+  customer_feedback        TEXT,
+  limitations_risks        TEXT,
+  competitor_comparison    TEXT,
+  evidence_references_json TEXT NOT NULL DEFAULT '[]',
+  missing_information      TEXT,
+  contradictory_info       TEXT,
+  report_json              TEXT NOT NULL DEFAULT '{}',
+  research_completeness    REAL NOT NULL DEFAULT 0.0,
+  model_used               TEXT NOT NULL DEFAULT 'gemini-3.8-flash',
+  inference_mode           TEXT NOT NULL DEFAULT 'gemini' CHECK(inference_mode IN ('gemini', 'heuristic_fallback', 'mock')),
+  last_researched_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at               TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at               TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(provider_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_research_reports_provider ON provider_research_reports(provider_id);
+
+
+

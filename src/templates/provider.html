@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{{ provider.name }} — Question-Driven CRM Review &amp; MSME Guide</title>
   <meta name="description" content="Independent review and real customer questions answered for {{ provider.name }}: pricing in rupees, WhatsApp API, Tally sync, limitations, and expert verification.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/style.css">
   <script type="application/ld+json">
   {
@@ -16,14 +20,8 @@
   }
   </script>
 </head>
-<body>
-  <header class="atlas-header">
-    <a href="/" class="logo">AI Atlas India <span style="color:#2563eb;">CRM</span></a>
-    <nav>
-      <a href="/">Comparison Table</a>
-      <a href="/about.html">About &amp; Disclosures</a>
-    </nav>
-  </header>
+<body data-section="crm">
+  {% include "header.html" %}
 
   <main>
     <div class="breadcrumb">
@@ -41,16 +39,17 @@
         </p>
       </div>
       <div>
-        {% if provider.india_pricing_inr %}
+        {% if specs and specs.pricing and specs.pricing.isVerified %}
         <div style="background: #ffffff; border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1.25rem; text-align: right;">
           <div style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Starting Base Price</div>
-          <div style="font-size: 1.5rem; font-weight: 800; color: #16a34a;">&#8377;{{ provider.india_pricing_inr }}<span style="font-size: 0.85rem; font-weight: 500; color: var(--text-muted);"> / user / mo</span></div>
-          <div style="font-size: 0.75rem; color: #64748b;">{{ "Includes 18% GST" if provider.gst_inclusive else "Excludes 18% GST" }}</div>
+          <div style="font-size: 1.5rem; font-weight: 800; color: #16a34a;">{{ specs.pricing.badgeText }}<span style="font-size: 0.85rem; font-weight: 500; color: var(--text-muted);"> {{ specs.pricing.badgeSubtext }}</span></div>
+          <div style="font-size: 0.75rem; color: #64748b;">{{ specs.pricing.subtext }}</div>
         </div>
         {% else %}
         <div style="background: #ffffff; border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1.25rem; text-align: right;">
           <div style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Pricing Status</div>
           <div style="font-size: 1.1rem; font-weight: 700; color: #b45309;">Quote Required / USD</div>
+          <div style="font-size: 0.75rem; color: #64748b;">Pricing not verified officially</div>
         </div>
         {% endif %}
       </div>
@@ -72,19 +71,19 @@
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 1rem; font-size: 0.95rem;">
         <div style="background: #f8fafc; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border);">
           <strong>WhatsApp Business API:</strong><br>
-          {{ "✅ Native Cloud API Supported" if provider.whatsapp_api else "⚠️ 3rd Party Connector / Link Only" }}
+          {{ specs.whatsapp.overviewLabel if specs and specs.whatsapp else "⚠️ Support Not Verified" }}
         </div>
         <div style="background: #f8fafc; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border);">
           <strong>Tally / GST Invoicing:</strong><br>
-          {{ "✅ Automated Ledger / Voucher Sync" if provider.tally_integration else "⚠️ Manual CSV / Excel Export Only" }}
+          {{ specs.tally.overviewLabel if specs and specs.tally else "⚠️ Integration Not Verified" }}
         </div>
         <div style="background: #f8fafc; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border);">
           <strong>AI Capabilities:</strong><br>
-          {{ "✅ Verified Predictive AI Tools" if provider.real_ai_features else "⚠️ Rule-based automation / Unverified" }}
+          {{ specs.ai.overviewLabel if specs and specs.ai else "⚠️ Capabilities Not Verified" }}
         </div>
         <div style="background: #f8fafc; padding: 0.75rem 1rem; border-radius: 6px; border: 1px solid var(--border);">
           <strong>Free Plan / Evaluation:</strong><br>
-          {{ "✅ Permanent Free Tier Available" if provider.free_tier else "ℹ️ 14-Day Free Evaluation Trial" }}
+          {{ specs.trial.overviewLabel if specs and specs.trial else "⚠️ Trial Policy Not Verified" }}
         </div>
       </div>
     </div>
@@ -177,35 +176,70 @@
 
         <dt>Monthly Pricing (India)</dt>
         <dd>
-          {% if provider.india_pricing_inr %}
-          &#8377;{{ provider.india_pricing_inr }} / user / month (Excl. 18% GST)
-          {% else %}
-          USD pricing or quote required for Indian buyers
+          {{ specs.pricing.displayPrice if specs and specs.pricing else "USD pricing or quote required for Indian buyers" }}
+          {% if specs and specs.pricing and specs.pricing.citation %}
+          <div style="margin-top: 0.25rem; font-size: 0.8rem; color: #64748b;">
+            Source: <a href="{{ specs.pricing.citation.url }}" target="_blank" rel="noopener nofollow">{{ specs.pricing.citation.title or specs.pricing.citation.url }}</a>
+            {% if specs.pricing.citation.date %}&middot; Verified: {{ specs.pricing.citation.date }}{% endif %}
+          </div>
           {% endif %}
         </dd>
 
         <dt>GST Treatment</dt>
-        <dd>{{ "Price includes 18% GST" if provider.gst_inclusive else "Price excludes GST &mdash; 18% added at checkout (ITC eligible)" }}</dd>
+        <dd>
+          {{ specs.gst.label if specs and specs.gst else "GST treatment not verified officially" }}
+          {% if specs and specs.gst and specs.gst.citation %}
+          <div style="margin-top: 0.25rem; font-size: 0.8rem; color: #64748b;">
+            Source: <a href="{{ specs.gst.citation.url }}" target="_blank" rel="noopener nofollow">{{ specs.gst.citation.title or specs.gst.citation.url }}</a>
+            {% if specs.gst.citation.date %}&middot; Verified: {{ specs.gst.citation.date }}{% endif %}
+          </div>
+          {% endif %}
+        </dd>
 
         <dt>WhatsApp Business API</dt>
-        <dd>{{ "✅ Officially Supported (Native Meta Cloud API)" if provider.whatsapp_api else "❌ Not natively supported (3rd party webhook or wa.me link only)" }}</dd>
+        <dd>
+          {{ specs.whatsapp.label if specs and specs.whatsapp else "WhatsApp API support not verified" }}
+          {% if specs and specs.whatsapp and specs.whatsapp.citation %}
+          <div style="margin-top: 0.25rem; font-size: 0.8rem; color: #64748b;">
+            Source: <a href="{{ specs.whatsapp.citation.url }}" target="_blank" rel="noopener nofollow">{{ specs.whatsapp.citation.title or specs.whatsapp.citation.url }}</a>
+            {% if specs.whatsapp.citation.date %}&middot; Verified: {{ specs.whatsapp.citation.date }}{% endif %}
+          </div>
+          {% endif %}
+        </dd>
 
         <dt>Tally Prime &amp; Invoicing</dt>
-        <dd>{{ "✅ Supported (Automated Sync Connector)" if provider.tally_integration else "❌ Not natively supported (Manual CSV ledger export)" }}</dd>
+        <dd>
+          {{ specs.tally.label if specs and specs.tally else "Tally integration status not verified" }}
+          {% if specs and specs.tally and specs.tally.citation %}
+          <div style="margin-top: 0.25rem; font-size: 0.8rem; color: #64748b;">
+            Source: <a href="{{ specs.tally.citation.url }}" target="_blank" rel="noopener nofollow">{{ specs.tally.citation.title or specs.tally.citation.url }}</a>
+            {% if specs.tally.citation.date %}&middot; Verified: {{ specs.tally.citation.date }}{% endif %}
+          </div>
+          {% endif %}
+        </dd>
 
         <dt>Indian Language Support</dt>
-        <dd>{{ "✅ Supported (Hindi &amp; Regional language options)" if provider.indian_lang_support else "❌ English only" }}</dd>
+        <dd>
+          {{ specs.language.label if specs and specs.language else "Indian language support not verified officially" }}
+          {% if specs and specs.language and specs.language.citation %}
+          <div style="margin-top: 0.25rem; font-size: 0.8rem; color: #64748b;">
+            Source: <a href="{{ specs.language.citation.url }}" target="_blank" rel="noopener nofollow">{{ specs.language.citation.title or specs.language.citation.url }}</a>
+            {% if specs.language.citation.date %}&middot; Verified: {{ specs.language.citation.date }}{% endif %}
+          </div>
+          {% endif %}
+        </dd>
 
         <dt>Artificial Intelligence</dt>
-        <dd>{{ "✅ Independently verified predictive AI tools" if provider.real_ai_features else "⚠️ Rule-based conditional automation only" }}</dd>
+        <dd>
+          {{ specs.ai.label if specs and specs.ai else "Information not available / AI capabilities not verified" }}
+          {% if specs and specs.ai and specs.ai.citation %}
+          <div style="margin-top: 0.25rem; font-size: 0.8rem; color: #64748b;">
+            Source: <a href="{{ specs.ai.citation.url }}" target="_blank" rel="noopener nofollow">{{ specs.ai.citation.title or specs.ai.citation.url }}</a>
+            {% if specs.ai.citation.date %}&middot; Verified: {{ specs.ai.citation.date }}{% endif %}
+          </div>
+          {% endif %}
+        </dd>
       </dl>
-
-      {% if provider.source_url %}
-      <p class="source-note" style="margin-top: 1.5rem; font-size: 0.85rem; color: var(--text-muted);">
-        Verified against: <a href="{{ provider.source_url }}" target="_blank" rel="nofollow">{{ provider.source_url }}</a>
-        &middot; Checked: {{ provider.source_checked_at or "date unknown" }}
-      </p>
-      {% endif %}
     </div>
 
     <p style="margin-top: 2.5rem;"><a href="/">&larr; Back to comparison table</a></p>

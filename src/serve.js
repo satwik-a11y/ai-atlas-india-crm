@@ -1,4 +1,5 @@
 'use strict';
+require('dotenv').config();
 /**
  * src/serve.js
  * Lightweight local HTTP static server for dist/

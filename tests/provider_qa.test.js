@@ -214,14 +214,12 @@ describe('Question-Driven CRM Provider Research & Expert Verification Tests', ()
     expect(html).toContain('Test QA CRM uses official WhatsApp Cloud API');
     expect(html).toContain('Correction: Native Tally sync is not supported out of the box');
 
-    // 3. Homepage comparison table remains intact
+    // 3. Homepage comparison table remains intact with published providers
     const indexHtml = fs.readFileSync(path.resolve(__dirname, '../dist/index.html'), 'utf8');
     expect(indexHtml).toContain('Monthly Price');
     expect(indexHtml).toContain('WhatsApp API');
     expect(indexHtml).toContain('Tally / GST');
-    expect(indexHtml).toContain('Freshsales');
-    expect(indexHtml).toContain('Zoho CRM');
-    expect(indexHtml).toContain('LeadSquared');
-    expect(indexHtml).toContain('Salesforce');
+    expect(indexHtml).toContain('TeleCRM');
+    expect(indexHtml).toContain('Kylas');
   });
 });

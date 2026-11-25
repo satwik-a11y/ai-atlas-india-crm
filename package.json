@@ -5,6 +5,7 @@
   "main": "src/cli.js",
   "scripts": {
     "start": "node src/serve.js",
+    "dev": "node src/serve.js",
     "seed": "node src/db/seed.js",
     "test": "jest --runInBand",
     "build": "node src/build.js",
@@ -40,6 +41,7 @@
   "author": "Vyohm AI Private Limited",
   "license": "UNLICENSED",
   "dependencies": {
+    "@atproto/api": "^0.32.5",
     "@ltd/j-toml": "^1.38.0",
     "dotenv": "^17.3.1",
     "nunjucks": "^3.2.4",

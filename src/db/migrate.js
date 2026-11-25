@@ -13,6 +13,7 @@ async function migrate() {
   // 1. Safe column additions to providers table
   const providerColumns = db.prepare("PRAGMA table_info(providers)").all().map(c => c.name);
   const newCols = [
+    { name: 'status', type: "TEXT NOT NULL DEFAULT 'discovered' CHECK(status IN ('discovered','researched','published','archived','test'))" },
     { name: 'official_website', type: 'TEXT' },
     { name: 'category', type: 'TEXT' },
     { name: 'description', type: 'TEXT' },
@@ -34,6 +35,34 @@ async function migrate() {
         // SQLite may ignore duplicate adds
       }
     }
+  }
+
+  // Set default status for existing legitimate vs test providers
+  try {
+    // Legitimate seeded & reviewed providers
+    db.prepare(`
+      UPDATE providers 
+      SET status = 'published' 
+      WHERE slug IN ('zoho-crm', 'leadsquared', 'salesforce-india', 'wotbot-ai', 'shotbot-ai', 'telecrm', 'kylas')
+        AND (status IS NULL OR status = 'discovered')
+    `).run();
+
+    // Freshsales is researched / pending verification
+    db.prepare(`
+      UPDATE providers 
+      SET status = 'researched' 
+      WHERE slug = 'freshsales'
+        AND (status IS NULL OR status = 'discovered')
+    `).run();
+
+    // Any lingering test providers from previous test runs marked as test
+    db.prepare(`
+      UPDATE providers 
+      SET status = 'test' 
+      WHERE slug IN ('test-crm', 'rejected-claim-prov', 'pending-claim-prov')
+    `).run();
+  } catch (err) {
+    console.warn("  ! Provider status initialization note:", err.message);
   }
 
   // 2. Create provider_claims table

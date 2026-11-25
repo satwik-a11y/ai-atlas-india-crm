@@ -62,15 +62,15 @@ describe('Gemini CRM Research & Expert Verification Integration Tests', () => {
   });
 
   test('1. Provider and claims stored correctly in database with expert_status pending', async () => {
-    // Insert test provider
+    // Insert test provider with status 'test'
     db.prepare(`
       INSERT OR REPLACE INTO providers (
         slug, name, official_website, category, description,
         india_pricing_inr, pricing_model, free_tier, whatsapp_api, tally_integration,
-        vyohm_owned, source_url, source_checked_at
+        vyohm_owned, source_url, source_checked_at, status
       ) VALUES (
         'test-crm', 'Test CRM India', 'https://testcrm.in', 'WhatsApp CRM', 'CRM for small businesses',
-        799, 'per_user_monthly', 0, 1, 1, 0, 'https://testcrm.in/pricing', '2026-11-21'
+        799, 'per_user_monthly', 0, 1, 1, 0, 'https://testcrm.in/pricing', '2026-11-21', 'test'
       )
     `).run();
 
@@ -188,7 +188,7 @@ describe('Gemini CRM Research & Expert Verification Integration Tests', () => {
 
   test('5. Publishing guards block publication if any referenced claim was rejected', async () => {
     const provRes = db.prepare(`
-      INSERT INTO providers (slug, name, india_pricing_inr) VALUES ('rejected-claim-prov', 'Rejected Prov', 999)
+      INSERT INTO providers (slug, name, india_pricing_inr, status) VALUES ('rejected-claim-prov', 'Rejected Prov', 999, 'test')
     `).run();
     const provId = provRes.lastInsertRowid;
 
@@ -214,7 +214,7 @@ describe('Gemini CRM Research & Expert Verification Integration Tests', () => {
 
   test('6. Publishing guards block publication if any claim is still pending review', async () => {
     const provRes = db.prepare(`
-      INSERT INTO providers (slug, name, india_pricing_inr) VALUES ('pending-claim-prov', 'Pending Prov', 500)
+      INSERT INTO providers (slug, name, india_pricing_inr, status) VALUES ('pending-claim-prov', 'Pending Prov', 500, 'test')
     `).run();
     const provId = provRes.lastInsertRowid;
 

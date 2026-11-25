@@ -6,6 +6,19 @@ const path = require('path');
 
 const [,, cmd, ...args] = process.argv;
 
+function getPythonExec() {
+  const candidates = [
+    'C:\\Users\\satqi\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe',
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Python', 'pythoncore-3.14-64', 'python.exe') : null,
+    process.env.PYTHON_PATH,
+    'python3',
+    'python'
+  ].filter(Boolean);
+  return candidates.find(c => {
+    try { return fs.existsSync(c); } catch (_) { return false; }
+  }) || 'python';
+}
+
 (async () => {
   switch (cmd) {
     case 'import-draft': {
@@ -195,6 +208,46 @@ const [,, cmd, ...args] = process.argv;
       break;
     }
     case 'social': {
+      const sub = args[0];
+      if (sub === 'generate-draft') {
+        const { generateSocialDraft } = require('./social/publisher');
+        try {
+          const res = await generateSocialDraft({
+            articleType: args[1] || 'question',
+            articleId: args[2],
+            expertHandle: args[3],
+            forceRegenerate: args.includes('--force')
+          });
+          console.log(JSON.stringify(res, null, 2));
+        } catch (e) {
+          console.error('Draft generation failed:', e.message);
+          process.exit(1);
+        }
+        break;
+      }
+      if (sub === 'publish-draft') {
+        const { publishToBluesky } = require('./social/publisher');
+        try {
+          const res = await publishToBluesky({ draftId: args[1] });
+          console.log(JSON.stringify(res, null, 2));
+        } catch (e) {
+          console.error('Publish failed:', e.message);
+          process.exit(1);
+        }
+        break;
+      }
+      if (sub === 'list-drafts') {
+        const { getSocialQueue } = require('./social/publisher');
+        try {
+          const list = await getSocialQueue();
+          console.log(JSON.stringify(list, null, 2));
+        } catch (e) {
+          console.error('List failed:', e.message);
+          process.exit(1);
+        }
+        break;
+      }
+
       const socialScript = path.resolve(__dirname, '../engine/social.py');
       const candidates = [
         'C:\\Users\\satqi\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe',
@@ -324,6 +377,106 @@ const [,, cmd, ...args] = process.argv;
       const result = spawnSync(pyExec, pyArgs, { stdio: 'inherit', env: process.env });
       if (result.status !== 0) {
         process.exit(result.status || 1);
+      }
+      break;
+    }
+    case 'align-statuses': {
+      const { getDb } = require('./db/db');
+      const { build } = require('./build');
+      try {
+        const db = await getDb();
+        const unverified = ['zoho-crm', 'leadsquared', 'salesforce-india', 'wotbot-ai', 'shotbot-ai'];
+        console.log('--- Aligning unverified providers to "researched" status ---');
+        const stmt = db.prepare("UPDATE providers SET status = 'researched' WHERE slug = ?");
+        const auditStmt = db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('provider', ?, 'status_aligned_to_researched', ?, 'system')");
+        for (const slug of unverified) {
+          const p = db.prepare("SELECT id, name, status FROM providers WHERE slug = ?").get(slug);
+          if (p && p.status === 'published') {
+            stmt.run(slug);
+            auditStmt.run(p.id, JSON.stringify({ old_status: 'published', new_status: 'researched', reason: 'Missing approved provider_claims' }));
+            console.log(` - ${p.name} (${slug}): published -> researched`);
+          } else if (p) {
+            console.log(` - ${p.name} (${slug}) already has status: ${p.status}`);
+          }
+        }
+        await build();
+        console.log('✅ Status alignment complete and site rebuilt.');
+      } catch (err) {
+        console.error('Status alignment failed:', err.message);
+        process.exit(1);
+      }
+      break;
+    }
+    case 'discover-crm':
+    case 'market-discovery': {
+      const { runMarketDiscovery } = require('./collectors/discovery_orchestrator');
+      try {
+        const limitArg = args.find(a => a.startsWith('--limit='));
+        const limit = limitArg ? parseInt(limitArg.split('=')[1], 10) : 50;
+        const dryRun = args.includes('--dry-run');
+
+        const summary = await runMarketDiscovery({ limit, dryRun });
+        console.log('\n--- Market Discovery Summary ---');
+        console.log(`Sources Scanned:`);
+        Object.entries(summary.sources_scanned).forEach(([k, v]) => console.log(`  - ${k}: ${v}`));
+        console.log(`Candidates in Catalog:`);
+        console.log(`  - Total Candidates : ${summary.candidate_summary.total}`);
+        console.log(`  - Qualified        : ${summary.candidate_summary.qualified}`);
+        console.log(`  - Needs Review     : ${summary.candidate_summary.needs_review}`);
+        console.log(`  - Rejected         : ${summary.candidate_summary.rejected}`);
+        console.log(`  - Duplicates       : ${summary.candidate_summary.duplicates}`);
+        if (summary.unavailable_sources.length > 0) {
+          console.log(`Unavailable / Restricted Sources:`);
+          summary.unavailable_sources.forEach(u => console.log(`  - ${u.directory}: ${u.reason}`));
+        }
+      } catch (err) {
+        console.error('Market discovery run failed:', err.message);
+        process.exit(1);
+      }
+      break;
+    }
+    case 'research-provider': {
+      try {
+        const slug = args.find(a => !a.startsWith('--'));
+        if (!slug) {
+          throw new Error('Usage: node src/cli.js research-provider <slug> [--dry-run]');
+        }
+        const dryRun = args.includes('--dry-run');
+        const researchScript = path.resolve(__dirname, '../engine/research.py');
+        const pyExec = getPythonExec();
+        const pyArgs = [researchScript, 'provider', slug];
+        if (dryRun) pyArgs.push('--dry-run');
+        console.log(`\n🔍 Launching Deep Provider Research for: ${slug} (dry-run: ${dryRun})`);
+        const result = spawnSync(pyExec, pyArgs, { stdio: 'inherit', env: process.env });
+        if (result.status !== 0) {
+          process.exit(result.status || 1);
+        }
+      } catch (err) {
+        console.error('Research command failed:', err.message);
+        process.exit(1);
+      }
+      break;
+    }
+    case 'research-all': {
+      try {
+        const limitArg = args.find(a => a.startsWith('--limit='));
+        const limit = limitArg ? parseInt(limitArg.split('=')[1], 10) : 5;
+        const dryRun = args.includes('--dry-run');
+        const stageArg = args.find(a => a.startsWith('--stage='));
+        const stage = stageArg ? stageArg.split('=')[1] : 'not_started';
+
+        const researchScript = path.resolve(__dirname, '../engine/research.py');
+        const pyExec = getPythonExec();
+        const pyArgs = [researchScript, 'batch', '--limit', String(limit), '--stage', stage];
+        if (dryRun) pyArgs.push('--dry-run');
+        console.log(`\n🔍 Launching Batch Provider Research (limit: ${limit}, stage: ${stage}, dry-run: ${dryRun})`);
+        const result = spawnSync(pyExec, pyArgs, { stdio: 'inherit', env: process.env });
+        if (result.status !== 0) {
+          process.exit(result.status || 1);
+        }
+      } catch (err) {
+        console.error('Batch research command failed:', err.message);
+        process.exit(1);
       }
       break;
     }

@@ -9,16 +9,23 @@ const fs   = require('fs');
 const TOML = require('@ltd/j-toml');
 
 let _instance = null;
+let _loadingPromise = null;
 
 class SyncDb {
   constructor(sqlJsDb, filePath) {
     this._db            = sqlJsDb;
     this._filePath      = filePath;
     this._inTransaction = false;
+    this._isDetached    = false;
+  }
+
+  detach() {
+    this._isDetached = true;
+    this._filePath   = null;
   }
 
   _persist() {
-    if (this._filePath && !this._inTransaction) {
+    if (this._filePath && !this._inTransaction && !this._isDetached) {
       try {
         const data = this._db.export();
         fs.writeFileSync(this._filePath, Buffer.from(data));
@@ -84,34 +91,60 @@ class SyncDb {
 }
 
 async function getDb(dbPath) {
-  if (_instance) return _instance;
+  if (_instance && !_instance._isDetached) return _instance;
+  if (_loadingPromise) return await _loadingPromise;
 
-  const cfgRaw   = fs.readFileSync(path.resolve(__dirname, '../../config.toml'), 'utf8');
-  const cfg      = TOML.parse(cfgRaw, { bigint: false });
-  const resolved = dbPath || path.resolve(__dirname, '../../', cfg.db.path);
-  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  _loadingPromise = (async () => {
+    try {
+      const envDbPath = process.env.ATLAS_DB_PATH || (process.env.NODE_ENV === 'test' && process.env.USE_TEST_DB === 'true' ? path.resolve(__dirname, '../../data/test_atlas.db') : null);
 
-  const initSqlJs  = require('sql.js');
-  const wasmPath   = require.resolve('sql.js/dist/sql-wasm.wasm');
-  const wasmBinary = fs.readFileSync(wasmPath);
-  const SQL        = await initSqlJs({ wasmBinary });
+      const cfgRaw   = fs.readFileSync(path.resolve(__dirname, '../../config.toml'), 'utf8');
+      const cfg      = TOML.parse(cfgRaw, { bigint: false });
+      const resolved = dbPath || envDbPath || path.resolve(__dirname, '../../', cfg.db.path);
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
 
-  let sqlJsDb;
-  if (fs.existsSync(resolved)) {
-    sqlJsDb = new SQL.Database(fs.readFileSync(resolved));
-  } else {
-    sqlJsDb = new SQL.Database();
-  }
+      const initSqlJs  = require('sql.js');
+      const wasmPath   = require.resolve('sql.js/dist/sql-wasm.wasm');
+      const wasmBinary = fs.readFileSync(wasmPath);
+      const SQL        = await initSqlJs({ wasmBinary });
 
-  const syncDb = new SyncDb(sqlJsDb, resolved);
+      let sqlJsDb;
+      if (fs.existsSync(resolved)) {
+        sqlJsDb = new SQL.Database(fs.readFileSync(resolved));
+      } else {
+        sqlJsDb = new SQL.Database();
+      }
 
-  const schema = fs.readFileSync(path.resolve(__dirname, 'schema.sql'), 'utf8');
-  syncDb.exec(schema);
+      const syncDb = new SyncDb(sqlJsDb, resolved);
 
-  _instance = syncDb;
-  return syncDb;
+      const schema = fs.readFileSync(path.resolve(__dirname, 'schema.sql'), 'utf8');
+      syncDb.exec(schema);
+
+      _instance = syncDb;
+      return syncDb;
+    } finally {
+      _loadingPromise = null;
+    }
+  })();
+
+  return await _loadingPromise;
 }
 
-function resetDb() { _instance = null; }
+function resetDb() {
+  if (_instance) {
+    if (_instance._inTransaction) {
+      try { _instance._db.run('ROLLBACK;'); } catch (_) {}
+      _instance._inTransaction = false;
+    }
+    _instance.detach();
+    _instance = null;
+  }
+  _loadingPromise = null;
+}
 
-module.exports = { getDb, resetDb };
+async function reloadDb(dbPath) {
+  resetDb();
+  return await getDb(dbPath);
+}
+
+module.exports = { getDb, resetDb, reloadDb, SyncDb };
