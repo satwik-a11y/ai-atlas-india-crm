@@ -1,0 +1,47 @@
+# Git and version control
+.git
+.github
+.gitignore
+
+# Dependencies
+node_modules/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+
+# Secrets and environment configurations
+.env
+.env.*
+!.env.example
+
+# Temporary database files and local backups
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.bak
+data/*.tmp
+data/*.scan-*
+
+# Logs and debug output
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Test artifacts and coverage
+coverage/
+.nyc_output/
+tests/__pycache__/
+
+# Editor and IDE configurations
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db

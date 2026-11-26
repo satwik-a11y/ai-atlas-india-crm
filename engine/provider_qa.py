@@ -49,7 +49,7 @@ except ImportError:
     pass
 
 VYOHM_DISCLOSURE_LABEL = "Owned by Vyohm, the company that runs this site"
-DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / 'data' / 'atlas.db'
+DEFAULT_DB_PATH = Path(os.environ.get("ATLAS_DB_PATH")) if os.environ.get("ATLAS_DB_PATH") else Path(__file__).resolve().parent.parent / 'data' / 'atlas.db'
 
 def get_db_connection(db_path=None) -> sqlite3.Connection:
     path = Path(db_path) if db_path else DEFAULT_DB_PATH

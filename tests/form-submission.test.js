@@ -76,6 +76,7 @@ describe('Run Research Form Submission & Deduplication', () => {
       try { fs.unlinkSync(TEST_DB_PATH); } catch (_) {}
     }
     process.env.ATLAS_DB_PATH = TEST_DB_PATH;
+    process.env.LEGACY_TEST_AUTH_BYPASS = 'true';
     resetDb();
 
     db = await getDb(TEST_DB_PATH);
@@ -89,6 +90,7 @@ describe('Run Research Form Submission & Deduplication', () => {
 
   afterAll(() => {
     resetDb();
+    delete process.env.LEGACY_TEST_AUTH_BYPASS;
     if (fs.existsSync(TEST_DB_PATH)) {
       try { fs.unlinkSync(TEST_DB_PATH); } catch (_) {}
     }

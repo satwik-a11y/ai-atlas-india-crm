@@ -50,7 +50,7 @@ except ImportError:
     pass
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-DEFAULT_DB_PATH = ROOT_DIR / 'data' / 'atlas.db'
+DEFAULT_DB_PATH = Path(os.environ.get("ATLAS_DB_PATH")) if os.environ.get("ATLAS_DB_PATH") else ROOT_DIR / 'data' / 'atlas.db'
 SITE_BASE_URL = os.getenv('SITE_BASE_URL', 'https://crm.aiatlasindia.com')
 VYOHM_DISCLOSURE_LABEL = "Owned by Vyohm, the company that runs this site"
 MAX_CLAIM_AGE_DAYS = 30

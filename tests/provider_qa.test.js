@@ -64,8 +64,8 @@ describe('Question-Driven CRM Provider Research & Expert Verification Tests', ()
 
     // Insert test provider
     const pRes = db.prepare(`
-      INSERT INTO providers (name, slug, official_website, category, description, pricing_inr_starting, features_json)
-      VALUES ('Test QA CRM', 'test-qa-crm', 'https://testqacrm.com', 'AI CRM', 'Test provider for QA verification', 999, '{"whatsapp":"Native","tally":"Cloud Connector"}')
+      INSERT INTO providers (name, slug, official_website, category, description, pricing_inr_starting, features_json, status)
+      VALUES ('Test QA CRM', 'test-qa-crm', 'https://testqacrm.com', 'AI CRM', 'Test provider for QA verification', 999, '{"whatsapp":"Native","tally":"Cloud Connector"}', 'published')
     `).run();
     testProviderId = pRes.lastInsertRowid;
 

@@ -60,7 +60,7 @@ try:
 except ImportError:
     pass
 
-DEFAULT_DB_PATH = str(Path(__file__).resolve().parent.parent / 'data' / 'atlas.db')
+DEFAULT_DB_PATH = os.environ.get("ATLAS_DB_PATH") or str(Path(__file__).resolve().parent.parent / 'data' / 'atlas.db')
 
 COMMON_NON_CRM_STOPWORDS = {
     'google', 'youtube', 'whatsapp', 'meta', 'tally', 'excel', 'microsoft', 'apple',

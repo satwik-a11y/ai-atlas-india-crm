@@ -45,6 +45,7 @@ describe('Gemini CRM Research & Expert Verification Integration Tests', () => {
   let db;
 
   beforeAll(async () => {
+    process.env.LEGACY_TEST_AUTH_BYPASS = 'true';
     db = await getDb();
     db.prepare("DELETE FROM provider_claims WHERE source_url LIKE '%testcrm%' OR source_url LIKE '%false%' OR source_url LIKE '%unverified%'").run();
     db.prepare("DELETE FROM review_tokens WHERE token LIKE 'tok_test%'").run();
@@ -53,6 +54,7 @@ describe('Gemini CRM Research & Expert Verification Integration Tests', () => {
   });
 
   afterAll(async () => {
+    delete process.env.LEGACY_TEST_AUTH_BYPASS;
     if (db) {
       db.prepare("DELETE FROM provider_claims WHERE source_url LIKE '%testcrm%' OR source_url LIKE '%false%' OR source_url LIKE '%unverified%'").run();
       db.prepare("DELETE FROM review_tokens WHERE token LIKE 'tok_test%'").run();

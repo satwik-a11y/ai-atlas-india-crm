@@ -21,6 +21,27 @@ const { publish, publishComparison, publishProvider } = require('../engine/publi
 const { recordReview } = require('../record-review');
 const { sendReviewInvitation, sendComparisonReviewInvitation, sendProviderQAReviewInvitation } = require('./sender');
 const { build } = require('../build');
+const { runCoordinatedSubprocess, withWriteLock } = require('../db/coordinator');
+const { confirmDurability, getDurabilityStatus } = require('../db/durability');
+const { initApplicationDatabase } = require('../db/startup');
+const {
+  COOKIE_NAME,
+  createSession,
+  getSession,
+  destroySession,
+  getClientIp,
+  checkRateLimit,
+  recordFailedLogin,
+  resetRateLimit,
+  serializeSessionCookie,
+  serializeLogoutCookie,
+  validateCsrf,
+  getSessionFromRequest,
+  injectCsrfToken,
+  renderLoginPage,
+  safeEqual,
+  verifyPassword
+} = require('./auth');
 
 function getPythonExec() {
   const candidates = [
@@ -36,20 +57,26 @@ function getPythonExec() {
 }
 
 function parseBody(req) {
+  if (req.parsedBody) return Promise.resolve(req.parsedBody);
   return new Promise((resolve, reject) => {
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
       try {
         if (req.headers['content-type']?.includes('application/json')) {
-          resolve(JSON.parse(body || '{}'));
+          req.parsedBody = JSON.parse(body || '{}');
+          resolve(req.parsedBody);
         } else {
           const params = new URLSearchParams(body);
           const obj = {};
           for (const [k, v] of params) obj[k] = v;
+          req.parsedBody = obj;
           resolve(obj);
         }
-      } catch (e) { resolve({}); }
+      } catch (e) {
+        req.parsedBody = {};
+        resolve({});
+      }
     });
     req.on('error', reject);
   });
@@ -72,6 +99,41 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+function renderDurabilityError(res, errMessage, redirectUrl = '/admin') {
+  res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(`
+    <!DOCTYPE html>
+    <html>
+    <head><title>Persistence Sync Failed — AI Atlas India</title><style>body{font-family:sans-serif;padding:2rem;background:#0f172a;color:#f8fafc;line-height:1.6;} .box{max-width:600px;margin:2rem auto;background:#1e293b;padding:2rem;border-radius:8px;border:1px solid #ef4444;} h1{color:#f87171;} a{color:#38bdf8;text-decoration:none;font-weight:600;}</style></head>
+    <body>
+      <div class="box">
+        <h1>⚠️ Persistence Sync Failed</h1>
+        <p>The action was recorded to the local database, but remote synchronization to Cloudflare R2 storage failed:</p>
+        <pre style="background:#020617;padding:1rem;border-radius:4px;overflow-x:auto;color:#fca5a5;">${escapeHtml(errMessage)}</pre>
+        <p>Your local changes have been preserved, but uncommitted writes remain on this instance.</p>
+        <p><a href="${escapeHtml(redirectUrl)}">&larr; Return to Dashboard</a></p>
+      </div>
+    </body>
+    </html>
+  `);
+}
+
+async function executeWithDurability(res, redirectUrl, writeAction) {
+  return await withWriteLock(async () => {
+    await writeAction();
+    const dur = await confirmDurability();
+    if (!dur.durable) {
+      renderDurabilityError(res, dur.error, redirectUrl);
+      return true;
+    }
+    if (redirectUrl) {
+      res.writeHead(302, { 'Location': redirectUrl });
+      res.end();
+    }
+    return true;
+  });
 }
 
 function safeParse(str, fallback = {}) {
@@ -566,50 +628,57 @@ async function handleReviewRequest(req, res) {
 
   // ── 2. Handle Review Action (POST /review/action) ───────────────────────────
   if (pathname === '/review/action' && req.method === 'POST') {
-    const data = await parseBody(req);
-    const token = data.token;
-    const action = data.action;
+    return await withWriteLock(async () => {
+      const data = await parseBody(req);
+      const token = data.token;
+      const action = data.action;
 
-    const tokenRecord = db.prepare('SELECT * FROM review_tokens WHERE token = ?').get(token);
-    if (!tokenRecord || tokenRecord.used_at) {
-      res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<h1>Action Failed</h1><p>Invalid or expired token.</p>');
-      return true;
-    }
-
-    const now = new Date().toISOString();
-
-    // ─── 2C. Provider Q&A Action ───────────────────────────────────────────
-    if (tokenRecord.provider_id) {
-      const provId = tokenRecord.provider_id;
-      const prov = db.prepare('SELECT * FROM providers WHERE id = ?').get(provId);
-
-      if (!data.consent) {
+      const tokenRecord = db.prepare('SELECT * FROM review_tokens WHERE token = ?').get(token);
+      if (!tokenRecord || tokenRecord.used_at) {
         res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end('<h1>Action Failed</h1><p>Written expert consent is required before submitting review decisions.</p>');
+        res.end('<h1>Action Failed</h1><p>Invalid or expired token.</p>');
         return true;
       }
 
-      if (action === 'reject_all') {
-        db.prepare(`
-          UPDATE provider_answers
-          SET verification_status = 'REJECTED', expert_id = ?, expert_reviewed_at = ?, updated_at = ?
-          WHERE provider_id = ?
-        `).run(tokenRecord.expert_handle || 'expert', now, now, provId);
+      const now = new Date().toISOString();
 
-        db.prepare(`
-          INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor)
-          VALUES ('provider_qa', ?, 'expert_rejected_all', ?, ?)
-        `).run(provId, JSON.stringify({ reason: data.comment || 'Rejected entire batch' }), tokenRecord.expert_handle);
+      // ─── 2C. Provider Q&A Action ───────────────────────────────────────────
+      if (tokenRecord.provider_id) {
+        const provId = tokenRecord.provider_id;
+        const prov = db.prepare('SELECT * FROM providers WHERE id = ?').get(provId);
 
-        db.prepare('UPDATE review_tokens SET used_at = ? WHERE id = ?').run(now, tokenRecord.id);
+        if (!data.consent) {
+          res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<h1>Action Failed</h1><p>Written expert consent is required before submitting review decisions.</p>');
+          return true;
+        }
 
-        try { await build(); } catch (e) { console.error('Build after reject error:', e); }
+        if (action === 'reject_all') {
+          db.prepare(`
+            UPDATE provider_answers
+            SET verification_status = 'REJECTED', expert_id = ?, expert_reviewed_at = ?, updated_at = ?
+            WHERE provider_id = ?
+          `).run(tokenRecord.expert_handle || 'expert', now, now, provId);
 
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(`<h1>Provider Q&As Rejected</h1><p>All Q&As for ${prov ? prov.name : '#' + provId} have been marked as REJECTED and will not appear on the public site.</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
-        return true;
-      }
+          db.prepare(`
+            INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor)
+            VALUES ('provider_qa', ?, 'expert_rejected_all', ?, ?)
+          `).run(provId, JSON.stringify({ reason: data.comment || 'Rejected entire batch' }), tokenRecord.expert_handle);
+
+          db.prepare('UPDATE review_tokens SET used_at = ? WHERE id = ?').run(now, tokenRecord.id);
+
+          try { await build(); } catch (e) { console.error('Build after reject error:', e); }
+
+          const dur = await confirmDurability();
+          if (!dur.durable) {
+            renderDurabilityError(res, dur.error, '/admin');
+            return true;
+          }
+
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(`<h1>Provider Q&As Rejected</h1><p>All Q&As for ${prov ? prov.name : '#' + provId} have been marked as REJECTED and will not appear on the public site.</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
+          return true;
+        }
 
       // Individual approvals / edits / rejections
       const answerStatusKeys = Object.keys(data).filter(k => k.startsWith('answer_status_'));
@@ -692,6 +761,12 @@ async function handleReviewRequest(req, res) {
         console.error('Rebuild failed after Q&A verification:', e);
       }
 
+      const dur = await confirmDurability();
+      if (!dur.durable) {
+        renderDurabilityError(res, dur.error, '/admin');
+        return true;
+      }
+
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`
         <h1>Provider Q&A Verification Submitted!</h1>
@@ -717,6 +792,13 @@ async function handleReviewRequest(req, res) {
         `).run(compId, JSON.stringify({ reason: data.comment || 'No reason provided' }), tokenRecord.expert_handle);
 
         db.prepare('UPDATE review_tokens SET used_at = ? WHERE id = ?').run(now, tokenRecord.id);
+
+        const dur = await confirmDurability();
+        if (!dur.durable) {
+          renderDurabilityError(res, dur.error, '/admin');
+          return true;
+        }
+
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end('<h1>Comparison Draft Rejected</h1><p>Thank you. Your feedback has been recorded in the audit log.</p><p><a href="/admin">&larr; Back to Admin</a></p>');
         return true;
@@ -772,6 +854,12 @@ async function handleReviewRequest(req, res) {
         console.warn('[Social Trigger Notice]:', err.message);
       }
 
+      const dur = await confirmDurability();
+      if (!dur.durable) {
+        renderDurabilityError(res, dur.error, '/admin');
+        return true;
+      }
+
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`
         <h1>Comparison Review Successfully Submitted!</h1>
@@ -793,6 +881,13 @@ async function handleReviewRequest(req, res) {
       `).run(qId, JSON.stringify({ reason: data.comment || 'No reason provided' }), tokenRecord.expert_handle);
 
       db.prepare('UPDATE review_tokens SET used_at = ? WHERE id = ?').run(now, tokenRecord.id);
+
+      const dur = await confirmDurability();
+      if (!dur.durable) {
+        renderDurabilityError(res, dur.error, '/admin');
+        return true;
+      }
+
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end('<h1>Draft Rejected</h1><p>Thank you. Your feedback has been recorded in the audit log.</p>');
       return true;
@@ -832,6 +927,12 @@ async function handleReviewRequest(req, res) {
     // Invalidate token
     db.prepare('UPDATE review_tokens SET used_at = ? WHERE id = ?').run(now, tokenRecord.id);
 
+    const dur = await confirmDurability();
+    if (!dur.durable) {
+      renderDurabilityError(res, dur.error, '/admin');
+      return true;
+    }
+
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(`
       <h1>Review Successfully Submitted!</h1>
@@ -839,6 +940,142 @@ async function handleReviewRequest(req, res) {
       <p><a href="/admin">&larr; Go to Admin Dashboard</a></p>
     `);
     return true;
+    });
+  }
+
+  // ── 2A. Admin Authentication & Routing Gate ──────────────────────────────
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    // 1. Admin Login Endpoint (GET & POST /admin/login)
+    if (pathname === '/admin/login') {
+      if (req.method === 'GET') {
+        const existingSession = getSessionFromRequest(req);
+        if (existingSession) {
+          res.writeHead(302, { 'Location': '/admin' });
+          res.end();
+          return true;
+        }
+        const q = parsedUrl.query || {};
+        const html = renderLoginPage({
+          error: q.error,
+          username: q.username,
+          retryAfterSec: q.retry_after,
+          loggedOut: q.logged_out === '1',
+          returnTo: q.return_to || '/admin'
+        });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+        return true;
+      }
+
+      if (req.method === 'POST') {
+        const ip = getClientIp(req);
+        const rateStatus = checkRateLimit(ip);
+        if (!rateStatus.allowed) {
+          res.writeHead(429, {
+            'Retry-After': String(rateStatus.retryAfterSec),
+            'Content-Type': 'text/html; charset=utf-8'
+          });
+          res.end(renderLoginPage({
+            error: 'rate_limited',
+            retryAfterSec: rateStatus.retryAfterSec
+          }));
+          return true;
+        }
+
+        const adminUser = process.env.ADMIN_USERNAME;
+        const adminHash = process.env.ADMIN_PASSWORD_HASH;
+        if (!adminUser || !adminHash) {
+          res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(renderLoginPage({ error: 'not_configured' }));
+          return true;
+        }
+
+        const body = await parseBody(req);
+        const username = (body.username || '').trim();
+        const password = body.password || '';
+        const returnTo = body.return_to || '/admin';
+
+        const isUserValid = safeEqual(username, adminUser);
+        const isPassValid = isUserValid && verifyPassword(password, adminHash);
+
+        if (isUserValid && isPassValid) {
+          resetRateLimit(ip);
+          const session = createSession(adminUser);
+          const cookie = serializeSessionCookie(session.sessionId, session.expiresAt, req);
+          const redirectTarget = (returnTo && returnTo.startsWith('/admin') && !returnTo.startsWith('/admin/login') && !returnTo.startsWith('/admin/logout'))
+            ? returnTo
+            : '/admin';
+          res.writeHead(302, {
+            'Set-Cookie': cookie,
+            'Location': redirectTarget
+          });
+          res.end();
+          return true;
+        } else {
+          recordFailedLogin(ip);
+          res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(renderLoginPage({ error: 'invalid_credentials', username }));
+          return true;
+        }
+      }
+
+      res.writeHead(405, { 'Content-Type': 'text/plain' });
+      res.end('Method Not Allowed');
+      return true;
+    }
+
+    // 2. Admin Logout Endpoint (GET & POST /admin/logout)
+    if (pathname === '/admin/logout') {
+      const activeSession = getSessionFromRequest(req);
+      if (activeSession) {
+        destroySession(activeSession.sessionId);
+      }
+      const cookie = serializeLogoutCookie(req);
+      res.writeHead(302, {
+        'Set-Cookie': cookie,
+        'Location': '/admin/login?logged_out=1'
+      });
+      res.end();
+      return true;
+    }
+
+    // 3. Session Enforcement for all other /admin routes
+    const session = getSessionFromRequest(req);
+    if (!session) {
+      if (req.method === 'GET') {
+        const returnTo = encodeURIComponent(req.url);
+        res.writeHead(302, { 'Location': `/admin/login?return_to=${returnTo}` });
+        res.end();
+        return true;
+      } else {
+        res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<h1>401 Unauthorized</h1><p>Admin authentication required. <a href="/admin/login">Log in</a></p>');
+        return true;
+      }
+    }
+
+    // 4. CSRF Validation on State-Changing POST Requests
+    if (req.method === 'POST') {
+      const isLegacyTest = process.env.NODE_ENV === 'test' && process.env.LEGACY_TEST_AUTH_BYPASS === 'true';
+      if (!isLegacyTest) {
+        const body = await parseBody(req);
+        const submittedCsrf = body._csrf || req.headers['x-csrf-token'];
+        if (!validateCsrf(session, submittedCsrf)) {
+          res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<h1>403 Forbidden</h1><p>CSRF token validation failed. Please refresh the page and try again.</p><p><a href="/admin">&larr; Back to Admin</a></p>');
+          return true;
+        }
+      }
+    }
+
+    // 5. Automatic CSRF Injection for HTML Responses
+    const originalEnd = res.end;
+    res.end = function(chunk, encoding, callback) {
+      if (typeof chunk === 'string' && session && session.csrfToken && chunk.includes('<form')) {
+        chunk = injectCsrfToken(chunk, session.csrfToken);
+      }
+      return originalEnd.call(this, chunk, encoding, callback);
+    };
   }
 
   // ── 2B. Deep Provider Research Report View (GET /admin/research/report) ────
@@ -1686,6 +1923,10 @@ async function handleReviewRequest(req, res) {
     <a href="#comparisons" style="color: #38bdf8; text-decoration: none; font-size: 0.85rem; font-weight: 600;">⚖️ Comparisons</a>
     <a href="#social-queue" style="color: #38bdf8; text-decoration: none; font-size: 0.85rem; font-weight: 600;">📣 Social Media</a>
     <a href="#audit-log" style="color: #38bdf8; text-decoration: none; font-size: 0.85rem; font-weight: 600;">📜 Audit Log</a>
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 0.75rem;">
+      <span style="color: #cbd5e1; font-size: 0.8rem; font-family: monospace;">👤 Admin</span>
+      <a href="/admin/logout" style="color: #f87171; text-decoration: none; font-size: 0.85rem; font-weight: 600; padding: 0.25rem 0.6rem; background: rgba(239, 68, 68, 0.15); border-radius: 4px; border: 1px solid rgba(239, 68, 68, 0.3);">Sign Out &rarr;</a>
+    </div>
   </nav>
 
   <!-- India CRM Market Discovery Section -->
@@ -2620,13 +2861,12 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const qId = data.question_id;
     try {
-      await publish(qId);
-      res.writeHead(302, { 'Location': '/admin' });
-      res.end();
-      return true;
+      return await executeWithDurability(res, '/admin', async () => {
+        await publish(qId);
+      });
     } catch (err) {
       res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<h1>Publish Failed</h1><p>${err.message}</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
+      res.end(`<h1>Publish Failed</h1><p>${escapeHtml(err.message)}</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
       return true;
     }
   }
@@ -2636,13 +2876,12 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const compId = data.comparison_id;
     try {
-      await publishComparison(compId);
-      res.writeHead(302, { 'Location': '/admin' });
-      res.end();
-      return true;
+      return await executeWithDurability(res, '/admin', async () => {
+        await publishComparison(compId);
+      });
     } catch (err) {
       res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<h1>Publish Comparison Failed</h1><p>${err.message}</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
+      res.end(`<h1>Publish Comparison Failed</h1><p>${escapeHtml(err.message)}</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
       return true;
     }
   }
@@ -2654,10 +2893,9 @@ async function handleReviewRequest(req, res) {
     const actor = data.actor || 'Sakshi Mishra';
     const redirectTo = data.redirect_to || '/admin#publishing-queue';
     try {
-      await publishProvider(pId, actor);
-      res.writeHead(302, { 'Location': redirectTo });
-      res.end();
-      return true;
+      return await executeWithDurability(res, redirectTo, async () => {
+        await publishProvider(pId, actor);
+      });
     } catch (err) {
       res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<h1>Publish Provider Failed</h1><p>${escapeHtml(err.message)}</p><p><a href="${escapeHtml(redirectTo)}">&larr; Back to Admin</a></p>`);
@@ -2684,20 +2922,17 @@ async function handleReviewRequest(req, res) {
 
       const pyExec = getPythonExec();
       const scriptPath = path.resolve(__dirname, '../../engine/research.py');
-      const proc = spawnSync(pyExec, [scriptPath, 'provider', prov.slug], {
-        stdio: 'inherit',
-        env: process.env
-      });
+      const proc = await runCoordinatedSubprocess(pyExec, [scriptPath, 'provider', prov.slug]);
 
-      if (proc.error) {
-        throw new Error(`Failed to spawn research engine process: ${proc.error.message}`);
-      }
       if (proc.status !== 0) {
         throw new Error(`Research process for provider "${prov.name || prov.slug}" failed with exit code ${proc.status}`);
       }
 
-      // Invalidate stale in-memory database cache so next getDb() reads fresh SQLite data from disk
-      resetDb();
+      const dur = await confirmDurability();
+      if (!dur.durable) {
+        renderDurabilityError(res, dur.error, redirectTo);
+        return true;
+      }
 
       res.writeHead(302, { 'Location': redirectTo });
       res.end();
@@ -2717,20 +2952,17 @@ async function handleReviewRequest(req, res) {
     try {
       const pyExec = getPythonExec();
       const scriptPath = path.resolve(__dirname, '../../engine/research.py');
-      const proc = spawnSync(pyExec, [scriptPath, 'batch', '--limit', String(limit)], {
-        stdio: 'inherit',
-        env: process.env
-      });
+      const proc = await runCoordinatedSubprocess(pyExec, [scriptPath, 'batch', '--limit', String(limit)]);
 
-      if (proc.error) {
-        throw new Error(`Failed to spawn batch research engine: ${proc.error.message}`);
-      }
       if (proc.status !== 0) {
         throw new Error(`Batch research process failed with exit code ${proc.status}`);
       }
 
-      // Invalidate stale in-memory database cache so next getDb() reads fresh SQLite data from disk
-      resetDb();
+      const dur = await confirmDurability();
+      if (!dur.durable) {
+        renderDurabilityError(res, dur.error, redirectTo);
+        return true;
+      }
 
       res.writeHead(302, { 'Location': redirectTo });
       res.end();
@@ -2747,21 +2979,20 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const claimId = Number(data.claim_id);
     const claim = db.prepare('SELECT * FROM provider_claims WHERE id = ?').get(claimId);
-    if (claim) {
-      db.prepare(`
-        UPDATE provider_claims
-        SET expert_status = 'approved', updated_at = datetime('now')
-        WHERE id = ?
-      `).run(claimId);
-      db.prepare(`
-        INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor)
-        VALUES ('claim', ?, 'claim_approved_by_expert', ?, 'Sakshi Mishra')
-      `).run(claimId, JSON.stringify({ claim_text: claim.claim_text, category: claim.claim_category }));
-    }
     const redirect = data.redirect_to || `/admin/research/evidence?provider_id=${claim ? claim.provider_id : ''}`;
-    res.writeHead(302, { 'Location': redirect });
-    res.end();
-    return true;
+    return await executeWithDurability(res, redirect, async () => {
+      if (claim) {
+        db.prepare(`
+          UPDATE provider_claims
+          SET expert_status = 'approved', updated_at = datetime('now')
+          WHERE id = ?
+        `).run(claimId);
+        db.prepare(`
+          INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor)
+          VALUES ('claim', ?, 'claim_approved_by_expert', ?, 'Sakshi Mishra')
+        `).run(claimId, JSON.stringify({ claim_text: claim.claim_text, category: claim.claim_category }));
+      }
+    });
   }
 
   // ── 5C4. Admin Reject Claim (POST /admin/research/reject-claim) ─────────────
@@ -2770,21 +3001,20 @@ async function handleReviewRequest(req, res) {
     const claimId = Number(data.claim_id);
     const reason = data.reason || 'Rejected by expert';
     const claim = db.prepare('SELECT * FROM provider_claims WHERE id = ?').get(claimId);
-    if (claim) {
-      db.prepare(`
-        UPDATE provider_claims
-        SET expert_status = 'rejected', expert_correction = ?, updated_at = datetime('now')
-        WHERE id = ?
-      `).run(reason, claimId);
-      db.prepare(`
-        INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor)
-        VALUES ('claim', ?, 'claim_rejected_by_expert', ?, 'Sakshi Mishra')
-      `).run(claimId, JSON.stringify({ claim_text: claim.claim_text, reason }));
-    }
     const redirect = data.redirect_to || `/admin/research/evidence?provider_id=${claim ? claim.provider_id : ''}`;
-    res.writeHead(302, { 'Location': redirect });
-    res.end();
-    return true;
+    return await executeWithDurability(res, redirect, async () => {
+      if (claim) {
+        db.prepare(`
+          UPDATE provider_claims
+          SET expert_status = 'rejected', expert_correction = ?, updated_at = datetime('now')
+          WHERE id = ?
+        `).run(reason, claimId);
+        db.prepare(`
+          INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor)
+          VALUES ('claim', ?, 'claim_rejected_by_expert', ?, 'Sakshi Mishra')
+        `).run(claimId, JSON.stringify({ claim_text: claim.claim_text, reason }));
+      }
+    });
   }
 
   // ── 5C5. Admin Request Evidence (POST /admin/research/request-evidence) ──────
@@ -2792,21 +3022,20 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const claimId = Number(data.claim_id);
     const claim = db.prepare('SELECT * FROM provider_claims WHERE id = ?').get(claimId);
-    if (claim) {
-      db.prepare(`
-        UPDATE provider_claims
-        SET research_status = 'needs_manual_review'
-        WHERE id = ?
-      `).run(claimId);
-      db.prepare(`
-        INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor)
-        VALUES ('claim', ?, 'evidence_requested_by_expert', ?, 'Sakshi Mishra')
-      `).run(claimId, JSON.stringify({ claim_text: claim.claim_text }));
-    }
     const redirect = data.redirect_to || `/admin/research/evidence?provider_id=${claim ? claim.provider_id : ''}`;
-    res.writeHead(302, { 'Location': redirect });
-    res.end();
-    return true;
+    return await executeWithDurability(res, redirect, async () => {
+      if (claim) {
+        db.prepare(`
+          UPDATE provider_claims
+          SET research_status = 'needs_manual_review'
+          WHERE id = ?
+        `).run(claimId);
+        db.prepare(`
+          INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor)
+          VALUES ('claim', ?, 'evidence_requested_by_expert', ?, 'Sakshi Mishra')
+        `).run(claimId, JSON.stringify({ claim_text: claim.claim_text }));
+      }
+    });
   }
 
   // ── 5D. Admin Scan Signals for Discovery (POST /admin/discover-providers) ───
@@ -2814,14 +3043,15 @@ async function handleReviewRequest(req, res) {
     try {
       const pyExec = getPythonExec();
       const scriptPath = path.resolve(__dirname, '../../engine/provider_discovery.py');
-      const proc = spawnSync(pyExec, [scriptPath], { stdio: 'inherit', env: process.env });
-      if (proc.error) {
-        throw new Error(`Failed to spawn provider discovery: ${proc.error.message}`);
-      }
+      const proc = await runCoordinatedSubprocess(pyExec, [scriptPath]);
       if (proc.status !== 0) {
         throw new Error(`Discovery process failed with exit code ${proc.status}`);
       }
-      resetDb();
+      const dur = await confirmDurability();
+      if (!dur.durable) {
+        renderDurabilityError(res, dur.error, '/admin');
+        return true;
+      }
       res.writeHead(302, { 'Location': '/admin' });
       res.end();
       return true;
@@ -2835,33 +3065,30 @@ async function handleReviewRequest(req, res) {
   // ── 5E. Admin Archive/Unarchive Provider (POST /admin/archive-provider) ─────
   if (pathname === '/admin/archive-provider' && req.method === 'POST') {
     const data = await parseBody(req);
-    db.prepare("UPDATE providers SET status = 'archived' WHERE id = ?").run(Number(data.provider_id));
-    await build();
-    res.writeHead(302, { 'Location': '/admin' });
-    res.end();
-    return true;
+    return await executeWithDurability(res, '/admin', async () => {
+      db.prepare("UPDATE providers SET status = 'archived' WHERE id = ?").run(Number(data.provider_id));
+      await build();
+    });
   }
 
   if (pathname === '/admin/unarchive-provider' && req.method === 'POST') {
     const data = await parseBody(req);
-    db.prepare("UPDATE providers SET status = 'researched' WHERE id = ?").run(Number(data.provider_id));
-    await build();
-    res.writeHead(302, { 'Location': '/admin' });
-    res.end();
-    return true;
+    return await executeWithDurability(res, '/admin', async () => {
+      db.prepare("UPDATE providers SET status = 'researched' WHERE id = ?").run(Number(data.provider_id));
+      await build();
+    });
   }
 
   // ── 5F. Market Discovery Actions ──────────────────────────────────────────
   if (pathname === '/admin/market-discovery/scan' && req.method === 'POST') {
     try {
-      const { runMarketDiscovery } = require('../collectors/discovery_orchestrator');
-      await runMarketDiscovery({ limit: 50, customDb: db });
-      res.writeHead(302, { 'Location': '/admin#market-discovery' });
-      res.end();
-      return true;
+      return await executeWithDurability(res, '/admin#market-discovery', async () => {
+        const { runMarketDiscovery } = require('../collectors/discovery_orchestrator');
+        await runMarketDiscovery({ limit: 50, customDb: db });
+      });
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<h1>Scan Failed</h1><p>${err.message}</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
+      res.end(`<h1>Scan Failed</h1><p>${escapeHtml(err.message)}</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
       return true;
     }
   }
@@ -2869,65 +3096,61 @@ async function handleReviewRequest(req, res) {
   if (pathname === '/admin/market-discovery/qualify' && req.method === 'POST') {
     const data = await parseBody(req);
     const candId = Number(data.candidate_id);
-    const cand = db.prepare('SELECT * FROM discovery_candidates WHERE id = ?').get(candId);
-    if (cand) {
-      let provId = cand.provider_id;
-      if (!provId) {
-        const slug = cand.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `cand-${cand.id}`;
-        const existing = db.prepare('SELECT id FROM providers WHERE slug = ?').get(slug);
-        const finalSlug = existing ? `${slug}-${cand.id}` : slug;
-        const isVyohm = (cand.name.toLowerCase().includes('vyohm') || cand.name.toLowerCase().includes('wotbot') || cand.name.toLowerCase().includes('shotbot')) ? 1 : 0;
-        const r = db.prepare(`
-          INSERT INTO providers (slug, name, official_website, category, description, status, vyohm_owned, source_url, source_checked_at, discovered_at)
-          VALUES (?, ?, ?, ?, ?, 'discovered', ?, ?, date('now'), datetime('now'))
-        `).run(finalSlug, cand.name, cand.official_website || `https://${cand.normalized_domain || finalSlug + '.com'}`, cand.product_category || 'CRM', cand.short_description || '', isVyohm, cand.source_url || '');
-        provId = r.lastInsertRowid;
+    return await executeWithDurability(res, '/admin#market-discovery', async () => {
+      const cand = db.prepare('SELECT * FROM discovery_candidates WHERE id = ?').get(candId);
+      if (cand) {
+        let provId = cand.provider_id;
+        if (!provId) {
+          const slug = cand.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `cand-${cand.id}`;
+          const existing = db.prepare('SELECT id FROM providers WHERE slug = ?').get(slug);
+          const finalSlug = existing ? `${slug}-${cand.id}` : slug;
+          const isVyohm = (cand.name.toLowerCase().includes('vyohm') || cand.name.toLowerCase().includes('wotbot') || cand.name.toLowerCase().includes('shotbot')) ? 1 : 0;
+          const r = db.prepare(`
+            INSERT INTO providers (slug, name, official_website, category, description, status, vyohm_owned, source_url, source_checked_at, discovered_at)
+            VALUES (?, ?, ?, ?, ?, 'discovered', ?, ?, date('now'), datetime('now'))
+          `).run(finalSlug, cand.name, cand.official_website || `https://${cand.normalized_domain || finalSlug + '.com'}`, cand.product_category || 'CRM', cand.short_description || '', isVyohm, cand.source_url || '');
+          provId = r.lastInsertRowid;
+        }
+        db.prepare("UPDATE discovery_candidates SET validation_status = 'qualified', rejection_reason = NULL, provider_id = ?, updated_at = datetime('now') WHERE id = ?").run(provId, candId);
+        db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'candidate_qualified_by_admin', ?, 'admin')").run(
+          candId, JSON.stringify({ name: cand.name, linked_provider_id: provId })
+        );
       }
-      db.prepare("UPDATE discovery_candidates SET validation_status = 'qualified', rejection_reason = NULL, provider_id = ?, updated_at = datetime('now') WHERE id = ?").run(provId, candId);
-      db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'candidate_qualified_by_admin', ?, 'admin')").run(
-        candId, JSON.stringify({ name: cand.name, linked_provider_id: provId })
-      );
-    }
-    res.writeHead(302, { 'Location': '/admin#market-discovery' });
-    res.end();
-    return true;
+    });
   }
 
   if (pathname === '/admin/market-discovery/review' && req.method === 'POST') {
     const data = await parseBody(req);
     const candId = Number(data.candidate_id);
-    db.prepare("UPDATE discovery_candidates SET validation_status = 'needs_review', updated_at = datetime('now') WHERE id = ?").run(candId);
-    db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'marked_needs_review', '{}', 'admin')").run(candId);
-    res.writeHead(302, { 'Location': '/admin#market-discovery' });
-    res.end();
-    return true;
+    return await executeWithDurability(res, '/admin#market-discovery', async () => {
+      db.prepare("UPDATE discovery_candidates SET validation_status = 'needs_review', updated_at = datetime('now') WHERE id = ?").run(candId);
+      db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'marked_needs_review', '{}', 'admin')").run(candId);
+    });
   }
 
   if (pathname === '/admin/market-discovery/reject' && req.method === 'POST') {
     const data = await parseBody(req);
     const candId = Number(data.candidate_id);
     const reason = data.reason || 'Manually rejected by admin';
-    db.prepare("UPDATE discovery_candidates SET validation_status = 'rejected', rejection_reason = ?, updated_at = datetime('now') WHERE id = ?").run(reason, candId);
-    db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'candidate_rejected_by_admin', ?, 'admin')").run(
-      candId, JSON.stringify({ reason })
-    );
-    res.writeHead(302, { 'Location': '/admin#market-discovery' });
-    res.end();
-    return true;
+    return await executeWithDurability(res, '/admin#market-discovery', async () => {
+      db.prepare("UPDATE discovery_candidates SET validation_status = 'rejected', rejection_reason = ?, updated_at = datetime('now') WHERE id = ?").run(reason, candId);
+      db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'candidate_rejected_by_admin', ?, 'admin')").run(
+        candId, JSON.stringify({ reason })
+      );
+    });
   }
 
   if (pathname === '/admin/market-discovery/resolve-duplicate' && req.method === 'POST') {
     const data = await parseBody(req);
     const candId = Number(data.candidate_id);
     const provId = Number(data.provider_id);
-    const prov = db.prepare('SELECT name FROM providers WHERE id = ?').get(provId);
-    db.prepare("UPDATE discovery_candidates SET duplicate_of_id = ?, duplicate_provider_name = ?, updated_at = datetime('now') WHERE id = ?").run(provId, prov ? prov.name : 'Unknown', candId);
-    db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'duplicate_resolved_by_admin', ?, 'admin')").run(
-      candId, JSON.stringify({ duplicate_of_id: provId, provider_name: prov ? prov.name : null })
-    );
-    res.writeHead(302, { 'Location': '/admin#market-discovery' });
-    res.end();
-    return true;
+    return await executeWithDurability(res, '/admin#market-discovery', async () => {
+      const prov = db.prepare('SELECT name FROM providers WHERE id = ?').get(provId);
+      db.prepare("UPDATE discovery_candidates SET duplicate_of_id = ?, duplicate_provider_name = ?, updated_at = datetime('now') WHERE id = ?").run(provId, prov ? prov.name : 'Unknown', candId);
+      db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'duplicate_resolved_by_admin', ?, 'admin')").run(
+        candId, JSON.stringify({ duplicate_of_id: provId, provider_name: prov ? prov.name : null })
+      );
+    });
   }
 
   // ── 6. Admin Send Review Email Trigger (POST /admin/send-review-email) ─────
@@ -2956,11 +3179,10 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const draftId = data.draft_id;
     try {
-      const { publishToBluesky } = require('../social/publisher');
-      await publishToBluesky({ draftId, customDb: db });
-      res.writeHead(302, { 'Location': '/admin#social-queue' });
-      res.end();
-      return true;
+      return await executeWithDurability(res, '/admin#social-queue', async () => {
+        const { publishToBluesky } = require('../social/publisher');
+        await publishToBluesky({ draftId, customDb: db });
+      });
     } catch (err) {
       res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<h1>Social Publish Failed</h1><p>${escapeHtml(err.message)}</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
@@ -2974,11 +3196,10 @@ async function handleReviewRequest(req, res) {
     const draftId = data.draft_id;
     const postText = data.post_text;
     try {
-      const { updateSocialDraft } = require('../social/publisher');
-      await updateSocialDraft({ draftId, postText, customDb: db });
-      res.writeHead(302, { 'Location': '/admin#social-queue' });
-      res.end();
-      return true;
+      return await executeWithDurability(res, '/admin#social-queue', async () => {
+        const { updateSocialDraft } = require('../social/publisher');
+        await updateSocialDraft({ draftId, postText, customDb: db });
+      });
     } catch (err) {
       res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<h1>Draft Edit Failed</h1><p>${escapeHtml(err.message)}</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
@@ -2991,19 +3212,18 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const draftId = data.draft_id;
     try {
-      const draft = db.prepare('SELECT * FROM social_publications WHERE id = ?').get(Number(draftId));
-      if (!draft) throw new Error(`Draft #${draftId} not found.`);
-      const { generateSocialDraft } = require('../social/publisher');
-      await generateSocialDraft({
-        articleType: draft.article_type,
-        articleId: draft.article_id,
-        expertHandle: draft.expert_handle,
-        forceRegenerate: true,
-        customDb: db
+      return await executeWithDurability(res, '/admin#social-queue', async () => {
+        const draft = db.prepare('SELECT * FROM social_publications WHERE id = ?').get(Number(draftId));
+        if (!draft) throw new Error(`Draft #${draftId} not found.`);
+        const { generateSocialDraft } = require('../social/publisher');
+        await generateSocialDraft({
+          articleType: draft.article_type,
+          articleId: draft.article_id,
+          expertHandle: draft.expert_handle,
+          forceRegenerate: true,
+          customDb: db
+        });
       });
-      res.writeHead(302, { 'Location': '/admin#social-queue' });
-      res.end();
-      return true;
     } catch (err) {
       res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(`<h1>Regeneration Failed</h1><p>${escapeHtml(err.message)}</p><p><a href="/admin">&larr; Back to Admin</a></p>`);
@@ -3028,13 +3248,21 @@ function createServer(port = 3001) {
 
 if (require.main === module) {
   const port = process.env.REVIEW_PORT || 3001;
-  const s = createServer(port);
-  s.listen(port, () => {
-    console.log(`\n======================================================`);
-    console.log(`  Level 4 Review Server & Admin Dashboard Active!`);
-    console.log(`  Admin Dashboard: http://localhost:${port}/admin`);
-    console.log(`======================================================\n`);
-  });
+  (async () => {
+    try {
+      await initApplicationDatabase();
+      const s = createServer(port);
+      s.listen(port, () => {
+        console.log(`\n======================================================`);
+        console.log(`  Level 4 Review Server & Admin Dashboard Active!`);
+        console.log(`  Admin Dashboard: http://localhost:${port}/admin`);
+        console.log(`======================================================\n`);
+      });
+    } catch (err) {
+      console.error('[Fatal Review Server Startup Error]:', err.message);
+      process.exit(1);
+    }
+  })();
 }
 
 module.exports = { createServer, computeDiff, handleReviewRequest, checkPublishEligibility };

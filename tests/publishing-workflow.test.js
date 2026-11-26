@@ -74,6 +74,7 @@ describe('Phase 4 Finalization: Publishing Workflow & Gate Verification', () => 
 
     // 2. Set isolated test DB environment variable
     process.env.ATLAS_DB_PATH = TEST_DB_PATH;
+    process.env.LEGACY_TEST_AUTH_BYPASS = 'true';
     if (fs.existsSync(TEST_DB_PATH)) {
       try { fs.unlinkSync(TEST_DB_PATH); } catch (_) {}
     }
@@ -159,6 +160,7 @@ describe('Phase 4 Finalization: Publishing Workflow & Gate Verification', () => 
   afterAll(() => {
     resetDb();
     delete process.env.ATLAS_DB_PATH;
+    delete process.env.LEGACY_TEST_AUTH_BYPASS;
     if (fs.existsSync(TEST_DB_PATH)) {
       try { fs.unlinkSync(TEST_DB_PATH); } catch (_) {}
     }

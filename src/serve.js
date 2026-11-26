@@ -9,6 +9,7 @@ const http = require('http');
 const fs   = require('fs');
 const path = require('path');
 const { handleReviewRequest } = require('./review/server');
+const { initApplicationDatabase } = require('./db/startup');
 
 const PORT = process.env.PORT || 3000;
 const DIST = path.resolve(__dirname, '../dist');
@@ -69,10 +70,27 @@ const server = http.createServer(async (req, res) => {
   fs.createReadStream(filePath).pipe(res);
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n==================================================`);
-  console.log(`  AI Atlas India — CRM Local Server Running!`);
-  console.log(`  URL: http://localhost:${PORT}`);
-  console.log(`  Serving folder: ${DIST}`);
-  console.log(`==================================================\n`);
-});
+// Initialize application database before listening for requests
+(async () => {
+  try {
+    const startupRes = await initApplicationDatabase();
+    // If dist/index.html is missing or if DB was newly hydrated from R2 snapshot, rebuild dist
+    const indexPath = path.join(DIST, 'index.html');
+    if (!fs.existsSync(indexPath) || startupRes?.hydrated) {
+      console.log('[Startup] Building static site in dist/ from database...');
+      const { build } = require('./build');
+      await build();
+    }
+
+    server.listen(PORT, '0.0.0.0', () => {
+      console.log(`\n==================================================`);
+      console.log(`  AI Atlas India — CRM Local Server Running!`);
+      console.log(`  URL: http://localhost:${PORT}`);
+      console.log(`  Serving folder: ${DIST}`);
+      console.log(`==================================================\n`);
+    });
+  } catch (err) {
+    console.error('[Fatal Startup Failure]:', err.message);
+    process.exit(1);
+  }
+})();

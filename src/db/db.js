@@ -90,17 +90,43 @@ class SyncDb {
   close() { try { this._db.close(); } catch (_) {} }
 }
 
+function getDatabasePath(customPath = null) {
+  if (customPath) {
+    const resolved = path.resolve(customPath);
+    process.env.ATLAS_DB_PATH = resolved;
+    return resolved;
+  }
+  if (process.env.ATLAS_DB_PATH) {
+    const resolved = path.resolve(process.env.ATLAS_DB_PATH);
+    process.env.ATLAS_DB_PATH = resolved;
+    return resolved;
+  }
+  if (process.env.NODE_ENV === 'test' && process.env.USE_TEST_DB === 'true') {
+    const testPath = path.resolve(__dirname, '../../data/test_atlas.db');
+    process.env.ATLAS_DB_PATH = testPath;
+    return testPath;
+  }
+  try {
+    const cfgRaw = fs.readFileSync(path.resolve(__dirname, '../../config.toml'), 'utf8');
+    const cfg = TOML.parse(cfgRaw, { bigint: false });
+    if (cfg?.db?.path) {
+      const resolved = path.resolve(__dirname, '../../', cfg.db.path);
+      process.env.ATLAS_DB_PATH = resolved;
+      return resolved;
+    }
+  } catch (_) {}
+  const fallback = path.resolve(__dirname, '../../data/atlas.db');
+  process.env.ATLAS_DB_PATH = fallback;
+  return fallback;
+}
+
 async function getDb(dbPath) {
   if (_instance && !_instance._isDetached) return _instance;
   if (_loadingPromise) return await _loadingPromise;
 
   _loadingPromise = (async () => {
     try {
-      const envDbPath = process.env.ATLAS_DB_PATH || (process.env.NODE_ENV === 'test' && process.env.USE_TEST_DB === 'true' ? path.resolve(__dirname, '../../data/test_atlas.db') : null);
-
-      const cfgRaw   = fs.readFileSync(path.resolve(__dirname, '../../config.toml'), 'utf8');
-      const cfg      = TOML.parse(cfgRaw, { bigint: false });
-      const resolved = dbPath || envDbPath || path.resolve(__dirname, '../../', cfg.db.path);
+      const resolved = getDatabasePath(dbPath);
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
 
       const initSqlJs  = require('sql.js');
@@ -147,4 +173,4 @@ async function reloadDb(dbPath) {
   return await getDb(dbPath);
 }
 
-module.exports = { getDb, resetDb, reloadDb, SyncDb };
+module.exports = { getDb, resetDb, reloadDb, getDatabasePath, SyncDb };

@@ -56,10 +56,11 @@ except ImportError:
 
 VYOHM_DISCLOSURE_LABEL = "Owned by Vyohm, the company that runs this site"
 MAX_CLAIM_AGE_DAYS = 30
-DEFAULT_DB_PATH = "data/atlas.db"
+DEFAULT_DB_PATH = os.environ.get("ATLAS_DB_PATH") or "data/atlas.db"
 
-def get_db_connection(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
+def get_db_connection(db_path: str = None) -> sqlite3.Connection:
+    target_path = db_path or os.environ.get("ATLAS_DB_PATH") or DEFAULT_DB_PATH
+    conn = sqlite3.connect(target_path)
     conn.row_factory = sqlite3.Row
     return conn
 
