@@ -74,9 +74,9 @@ const server = http.createServer(async (req, res) => {
 (async () => {
   try {
     const startupRes = await initApplicationDatabase();
-    // If dist/index.html is missing or if DB was newly hydrated from R2 snapshot, rebuild dist
+    // If dist/index.html is missing or if DB was newly hydrated from R2 snapshot or seed, rebuild dist
     const indexPath = path.join(DIST, 'index.html');
-    if (!fs.existsSync(indexPath) || startupRes?.hydrated) {
+    if (!fs.existsSync(indexPath) || startupRes?.hydrated || startupRes?.seeded) {
       console.log('[Startup] Building static site in dist/ from database...');
       const { build } = require('./build');
       await build();

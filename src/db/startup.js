@@ -73,15 +73,54 @@ async function initApplicationDatabase(options = {}) {
     };
   }
 
-  // Local development mode (R2 not configured)
+  // Local development / zero-cost container mode (R2 not configured)
   if (!fs.existsSync(dbPath) || fs.statSync(dbPath).size === 0) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
+    // Check for deployment seed database candidates
+    const defaultSeedCandidates = [
+      options.seedPath,
+      process.env.ATLAS_SEED_DB_PATH,
+      path.resolve(__dirname, '../../seeds/seed.db'),
+      path.resolve(__dirname, '../../data/seed.db'),
+      path.resolve(path.dirname(dbPath), 'seed.db')
+    ].filter(Boolean);
+
+    let seedFound = null;
+    for (const cand of defaultSeedCandidates) {
+      if (fs.existsSync(cand) && fs.statSync(cand).size > 0) {
+        seedFound = cand;
+        break;
+      }
+    }
+
+    if (seedFound) {
+      console.log(`[Startup] Initializing application database from seed: ${seedFound}`);
+      fs.copyFileSync(seedFound, dbPath);
+      const integrity = await verifyIntegrity(dbPath);
+      if (!integrity.ok) {
+        console.warn(`[Startup Warning] Seed database copy failed integrity check (${integrity.message}). Falling back to clean schema initialization.`);
+        fs.unlinkSync(dbPath);
+        const db = await getDb(dbPath);
+        const schemaSql = fs.readFileSync(path.resolve(__dirname, 'schema.sql'), 'utf8');
+        db.exec(schemaSql);
+        await migratePhase4(db);
+        _isInitialized = true;
+        return { mode: 'local', seeded: false, schemaInitialized: true, dbPath };
+      }
+      await getDb(dbPath);
+      _isInitialized = true;
+      return { mode: 'local', seeded: true, seedSource: seedFound, dbPath };
+    }
+
     const db = await getDb(dbPath);
     const schemaSql = fs.readFileSync(path.resolve(__dirname, 'schema.sql'), 'utf8');
     db.exec(schemaSql);
     await migratePhase4(db);
+    _isInitialized = true;
+    return { mode: 'local', seeded: false, schemaInitialized: true, dbPath };
   } else {
-    // Warm up existing database
+    // Warm up existing database without overwriting
     await getDb(dbPath);
   }
 

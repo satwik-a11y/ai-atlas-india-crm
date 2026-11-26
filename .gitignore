@@ -11,6 +11,7 @@ __pycache__/
 # Database storage
 data/
 *.db
+!seeds/seed.db
 *.db-journal
 
 # Build output

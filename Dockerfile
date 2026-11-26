@@ -10,7 +10,8 @@ ENV NODE_ENV=production \
     PYTHON_PATH=/opt/venv/bin/python \
     PATH="/opt/venv/bin:$PATH" \
     PORT=3000 \
-    ATLAS_DB_PATH=/app/data/atlas.db
+    ATLAS_DB_PATH=/app/data/atlas.db \
+    ATLAS_SEED_DB_PATH=/app/seeds/seed.db
 
 # Install system dependencies: Python3, venv, ca-certificates, sqlite3, curl
 RUN apt-get update && apt-get install -y --no-install-recommends \

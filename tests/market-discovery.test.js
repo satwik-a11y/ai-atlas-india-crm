@@ -169,9 +169,9 @@ describe('Phase 3: India CRM Market Discovery Engine', () => {
       expect(check.status).toBe('discovered');
     });
 
-    test('Public index.html comparison table only includes approved published providers', () => {
+    test('Public index.html comparison table only includes approved published providers', async () => {
       const { build } = require('../src/build');
-      build();
+      await build();
 
       const indexPath = path.resolve(__dirname, '../dist/index.html');
       expect(fs.existsSync(indexPath)).toBe(true);

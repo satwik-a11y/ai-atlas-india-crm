@@ -25,6 +25,9 @@ data/*.bak
 data/*.tmp
 data/*.scan-*
 
+# Ensure deployment seed database is preserved
+!seeds/seed.db
+
 # Logs and debug output
 *.log
 npm-debug.log*

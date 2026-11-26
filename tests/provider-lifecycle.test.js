@@ -130,8 +130,8 @@ describe('Provider Lifecycle Management & Public Visibility Gates', () => {
     expect(html).toContain('Kylas');
 
     // Providers pending expert claim review must not appear
-    expect(html).not.toContain('Zoho CRM');
-    expect(html).not.toContain('LeadSquared');
+    expect(html).not.toContain('SolidPerformers CRM');
+    expect(html).not.toContain('NeoDove');
 
     // Unresearched or test providers must NEVER appear in public comparison table
     expect(html).not.toContain('Candidate CRM');

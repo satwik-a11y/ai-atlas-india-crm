@@ -17,6 +17,8 @@ services:
         value: 10000
       - key: ATLAS_DB_PATH
         value: /app/data/atlas.db
+      - key: ATLAS_SEED_DB_PATH
+        value: /app/seeds/seed.db
       - key: ADMIN_USERNAME
         sync: false
       - key: ADMIN_PASSWORD_HASH
