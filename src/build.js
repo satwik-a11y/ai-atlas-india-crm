@@ -273,6 +273,17 @@ async function build(options = {}) {
   ].join('\n');
   fs.writeFileSync(path.join(outDir, 'sitemap.xml'), sitemap);
 
+  const robotsTxt = [
+    'User-agent: *',
+    'Allow: /',
+    'Disallow: /admin',
+    'Disallow: /review',
+    '',
+    `Sitemap: ${cfg.site.baseUrl}/sitemap.xml`,
+    ''
+  ].join('\n');
+  fs.writeFileSync(path.join(outDir, 'robots.txt'), robotsTxt);
+
   console.log(
     `Build complete: ${outDir} (${providers.length} providers, ${questions.length} questions, ${comparisons.length} comparisons)`
   );

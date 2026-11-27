@@ -18,11 +18,12 @@ const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css':  'text/css; charset=utf-8',
   '.js':   'text/javascript; charset=utf-8',
-  '.json': 'application/json',
-  '.xml':  'application/xml',
+  '.json': 'application/json; charset=utf-8',
+  '.xml':  'application/xml; charset=utf-8',
   '.svg':  'image/svg+xml',
   '.png':  'image/png',
-  '.ico':  'image/x-icon'
+  '.ico':  'image/x-icon',
+  '.txt':  'text/plain; charset=utf-8'
 };
 
 const server = http.createServer(async (req, res) => {
@@ -55,6 +56,27 @@ const server = http.createServer(async (req, res) => {
   // Directory handling: look for index.html
   if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
     filePath = path.join(filePath, 'index.html');
+  }
+
+  // Dedicated handler/fallback for /robots.txt
+  if (reqPath === '/robots.txt') {
+    if (fs.existsSync(filePath)) {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /review\n\nSitemap: https://crm.aiatlasindia.com/sitemap.xml\n');
+    return;
+  }
+
+  // Dedicated handler/fallback for /sitemap.xml
+  if (reqPath === '/sitemap.xml') {
+    if (fs.existsSync(filePath)) {
+      res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8' });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
   }
 
   if (!fs.existsSync(filePath)) {
