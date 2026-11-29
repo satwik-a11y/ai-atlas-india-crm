@@ -392,4 +392,252 @@ print(json.dumps({'is_verified': ans['claims'][0]['is_verified'], 'text': ans['a
       expect(output.text).toContain('AI capabilities for TestCRM are currently unverified in official documentation');
     });
   });
+
+  describe('Review Token Expiry & Security Enforcement in POST /review/action', () => {
+    let expProvId;
+    let expQId;
+    let expAnsId;
+    let expCompId;
+    let expLegacyQId;
+    let unrelatedAnsId;
+
+    beforeAll(async () => {
+      // Clean up previous test artifacts
+      db.prepare("DELETE FROM review_tokens WHERE token LIKE 'exp_tok_%'").run();
+      db.prepare("DELETE FROM provider_answers WHERE provider_id IN (SELECT id FROM providers WHERE slug LIKE 'exp-test-%')").run();
+      db.prepare("DELETE FROM provider_questions WHERE question_text LIKE 'Exp Q:%'").run();
+      db.prepare("DELETE FROM provider_comparisons WHERE slug LIKE 'exp-test-%'").run();
+      db.prepare("DELETE FROM questions WHERE slug LIKE 'exp-test-%'").run();
+      db.prepare("DELETE FROM providers WHERE slug LIKE 'exp-test-%'").run();
+
+      // Seed Provider Q&A
+      const pRes = db.prepare(`
+        INSERT INTO providers (name, slug, category, status)
+        VALUES ('Expiry Test CRM', 'exp-test-crm', 'AI CRM', 'published')
+      `).run();
+      expProvId = pRes.lastInsertRowid;
+
+      const qRes = db.prepare(`
+        INSERT INTO provider_questions (question_text, cleaned_question, original_source, source_url, source_platform, source_authenticity)
+        VALUES ('Exp Q: Does it integrate?', 'Integration', 'forum', 'https://example.com/exp', 'Forum', 'VERIFIED')
+      `).run();
+      expQId = qRes.lastInsertRowid;
+
+      const aRes = db.prepare(`
+        INSERT INTO provider_answers (provider_id, question_id, answer_text, verification_status, research_date)
+        VALUES (?, ?, 'Pending Answer Text', 'PENDING', '2026-11-29')
+      `).run(expProvId, expQId);
+      expAnsId = aRes.lastInsertRowid;
+
+      // Seed Unrelated Provider Q&A for cross-entity non-interference check
+      const unpRes = db.prepare(`
+        INSERT INTO providers (name, slug, category, status)
+        VALUES ('Unrelated Test CRM', 'exp-test-unrelated', 'AI CRM', 'published')
+      `).run();
+      const unaRes = db.prepare(`
+        INSERT INTO provider_answers (provider_id, question_id, answer_text, verification_status, research_date)
+        VALUES (?, ?, 'Unrelated Answer Text', 'PENDING', '2026-11-29')
+      `).run(unpRes.lastInsertRowid, expQId);
+      unrelatedAnsId = unaRes.lastInsertRowid;
+
+      // Seed Comparison
+      const cRes = db.prepare(`
+        INSERT INTO provider_comparisons (slug, title, business_requirement, comparison_data, research_date, status)
+        VALUES ('exp-test-comp', 'Expiry Test Comp', 'Lead Management for Real Estate', '{"providers":["Kylas","LeadSquared"]}', '2026-11-29', 'draft')
+      `).run();
+      expCompId = cRes.lastInsertRowid;
+
+      // Seed Legacy Question
+      const lqRes = db.prepare(`
+        INSERT INTO questions (slug, title, body_md, status)
+        VALUES ('exp-test-legacy-q', 'Exp Legacy Question', 'Legacy Draft Body', 'draft')
+      `).run();
+      expLegacyQId = lqRes.lastInsertRowid;
+    });
+
+    afterAll(async () => {
+      if (db) {
+        db.prepare("DELETE FROM review_tokens WHERE token LIKE 'exp_tok_%'").run();
+        db.prepare("DELETE FROM provider_answers WHERE provider_id IN (SELECT id FROM providers WHERE slug LIKE 'exp-test-%')").run();
+        db.prepare("DELETE FROM provider_questions WHERE question_text LIKE 'Exp Q:%'").run();
+        db.prepare("DELETE FROM provider_comparisons WHERE slug LIKE 'exp-test-%'").run();
+        db.prepare("DELETE FROM questions WHERE slug LIKE 'exp-test-%'").run();
+        db.prepare("DELETE FROM providers WHERE slug LIKE 'exp-test-%'").run();
+      }
+    });
+
+    test('1. Expired unused Provider Q&A token -> POST rejected; no answer status change', async () => {
+      const expToken = 'exp_tok_qa_expired_' + Date.now();
+      db.prepare(`
+        INSERT INTO review_tokens (token, provider_id, expert_email, expert_handle, expires_at)
+        VALUES (?, ?, 'expert@test.com', '@expert', datetime('now', '-1 day'))
+      `).run(expToken, expProvId);
+
+      const req = createMockReq('POST', '/review/action', {
+        token: expToken,
+        action: 'reject_all',
+        consent: 'yes',
+        comment: 'Attempting to reject with expired token'
+      });
+      const res = createMockRes();
+
+      await handleReviewRequest(req, res);
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toContain('Invalid or expired token');
+
+      // Verify answer remains PENDING
+      const ans = db.prepare('SELECT verification_status FROM provider_answers WHERE id = ?').get(expAnsId);
+      expect(ans.verification_status).toBe('PENDING');
+
+      // Verify token remains unused
+      const tok = db.prepare('SELECT used_at FROM review_tokens WHERE token = ?').get(expToken);
+      expect(tok.used_at).toBeNull();
+    });
+
+    test('2. Expired unused Comparison token -> POST rejected; no comparison status change', async () => {
+      const expToken = 'exp_tok_comp_expired_' + Date.now();
+      db.prepare(`
+        INSERT INTO review_tokens (token, comparison_id, expert_email, expert_handle, expires_at)
+        VALUES (?, ?, 'expert@test.com', '@expert', datetime('now', '-2 days'))
+      `).run(expToken, expCompId);
+
+      const req = createMockReq('POST', '/review/action', {
+        token: expToken,
+        action: 'approve',
+        consent: 'yes'
+      });
+      const res = createMockRes();
+
+      await handleReviewRequest(req, res);
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toContain('Invalid or expired token');
+
+      // Verify comparison status remains draft
+      const comp = db.prepare('SELECT status FROM provider_comparisons WHERE id = ?').get(expCompId);
+      expect(comp.status).toBe('draft');
+
+      // Verify token remains unused
+      const tok = db.prepare('SELECT used_at FROM review_tokens WHERE token = ?').get(expToken);
+      expect(tok.used_at).toBeNull();
+    });
+
+    test('3. Expired unused Question token -> POST rejected; no question status change', async () => {
+      const expToken = 'exp_tok_legacy_expired_' + Date.now();
+      db.prepare(`
+        INSERT INTO review_tokens (token, question_id, expert_email, expert_handle, expires_at)
+        VALUES (?, ?, 'expert@test.com', '@expert', datetime('now', '-3 days'))
+      `).run(expToken, expLegacyQId);
+
+      const req = createMockReq('POST', '/review/action', {
+        token: expToken,
+        action: 'reject',
+        comment: 'Expired reject attempt'
+      });
+      const res = createMockRes();
+
+      await handleReviewRequest(req, res);
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toContain('Invalid or expired token');
+
+      // Verify question status remains draft
+      const q = db.prepare('SELECT status FROM questions WHERE id = ?').get(expLegacyQId);
+      expect(q.status).toBe('draft');
+
+      // Verify token remains unused
+      const tok = db.prepare('SELECT used_at FROM review_tokens WHERE token = ?').get(expToken);
+      expect(tok.used_at).toBeNull();
+    });
+
+    test('4. Invalid or missing expiry -> POST rejected', async () => {
+      const invalidToken = 'exp_tok_invalid_date_' + Date.now();
+      db.prepare(`
+        INSERT INTO review_tokens (token, provider_id, expert_email, expert_handle, expires_at)
+        VALUES (?, ?, 'expert@test.com', '@expert', 'invalid-timestamp-value')
+      `).run(invalidToken, expProvId);
+
+      const req = createMockReq('POST', '/review/action', {
+        token: invalidToken,
+        action: 'reject_all',
+        consent: 'yes'
+      });
+      const res = createMockRes();
+
+      await handleReviewRequest(req, res);
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toContain('Invalid or expired token');
+
+      // Verify answer remains PENDING
+      const ans = db.prepare('SELECT verification_status FROM provider_answers WHERE id = ?').get(expAnsId);
+      expect(ans.verification_status).toBe('PENDING');
+    });
+
+    test('5. Valid unused token -> existing workflow still works', async () => {
+      const validToken = 'exp_tok_valid_' + Date.now();
+      db.prepare(`
+        INSERT INTO review_tokens (token, provider_id, expert_email, expert_handle, expires_at)
+        VALUES (?, ?, 'expert@test.com', '@expert_valid', datetime('now', '+2 days'))
+      `).run(validToken, expProvId);
+
+      const req = createMockReq('POST', '/review/action', {
+        token: validToken,
+        action: 'reject_all',
+        consent: 'yes',
+        comment: 'Valid rejection batch'
+      });
+      const res = createMockRes();
+
+      await handleReviewRequest(req, res);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toContain('Provider Q&As Rejected');
+
+      // Verify answer was updated
+      const ans = db.prepare('SELECT verification_status, expert_id FROM provider_answers WHERE id = ?').get(expAnsId);
+      expect(ans.verification_status).toBe('REJECTED');
+      expect(ans.expert_id).toBe('@expert_valid');
+
+      // Verify token was marked used
+      const tok = db.prepare('SELECT used_at FROM review_tokens WHERE token = ?').get(validToken);
+      expect(tok.used_at).not.toBeNull();
+    });
+
+    test('6. Already-used token -> POST remains rejected', async () => {
+      const usedToken = 'exp_tok_used_' + Date.now();
+      db.prepare(`
+        INSERT INTO review_tokens (token, provider_id, expert_email, expert_handle, expires_at, used_at)
+        VALUES (?, ?, 'expert@test.com', '@expert', datetime('now', '+2 days'), datetime('now', '-1 hour'))
+      `).run(usedToken, expProvId);
+
+      const req = createMockReq('POST', '/review/action', {
+        token: usedToken,
+        action: 'reject_all',
+        consent: 'yes'
+      });
+      const res = createMockRes();
+
+      await handleReviewRequest(req, res);
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toContain('Invalid or expired token');
+    });
+
+    test('7. Rejected expired-token attempts do not accidentally consume or modify unrelated records', async () => {
+      // Check that unrelated provider answer was never modified
+      const unrelatedAns = db.prepare('SELECT verification_status FROM provider_answers WHERE id = ?').get(unrelatedAnsId);
+      expect(unrelatedAns.verification_status).toBe('PENDING');
+
+      // Attempt another expired submission with arbitrary non-matching token
+      const req = createMockReq('POST', '/review/action', {
+        token: 'exp_tok_nonexistent_999999',
+        action: 'reject_all',
+        consent: 'yes'
+      });
+      const res = createMockRes();
+
+      await handleReviewRequest(req, res);
+      expect(res.statusCode).toBe(400);
+
+      // Verify still unchanged
+      const unrelatedAns2 = db.prepare('SELECT verification_status FROM provider_answers WHERE id = ?').get(unrelatedAnsId);
+      expect(unrelatedAns2.verification_status).toBe('PENDING');
+    });
+  });
 });

@@ -120,16 +120,41 @@ function renderDurabilityError(res, errMessage, redirectUrl = '/admin') {
   `);
 }
 
+function safeInternalRedirect(target, fallback = '/admin#market-discovery') {
+  if (typeof target !== 'string') return fallback;
+  const trimmed = target.trim();
+  if (!trimmed) return fallback;
+  // Must start with exactly one forward slash and reject protocol-relative (//) or backslash (/\)
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return fallback;
+  }
+  // Must reject any backslashes
+  if (trimmed.includes('\\')) {
+    return fallback;
+  }
+  // Must reject control characters and CR/LF
+  if (/[\x00-\x1F\x7F]/.test(trimmed)) {
+    return fallback;
+  }
+  // Must reject any scheme/protocol indicators before query or anchor (e.g. /http:, /javascript:)
+  const pathPart = trimmed.split(/[?#]/)[0];
+  if (pathPart.includes(':')) {
+    return fallback;
+  }
+  return trimmed;
+}
+
 async function executeWithDurability(res, redirectUrl, writeAction) {
+  const safeRedirectUrl = redirectUrl ? safeInternalRedirect(redirectUrl, '/admin#market-discovery') : null;
   return await withWriteLock(async () => {
     await writeAction();
     const dur = await confirmDurability();
     if (!dur.durable) {
-      renderDurabilityError(res, dur.error, redirectUrl);
+      renderDurabilityError(res, dur.error, safeRedirectUrl);
       return true;
     }
-    if (redirectUrl) {
-      res.writeHead(302, { 'Location': redirectUrl });
+    if (safeRedirectUrl) {
+      res.writeHead(302, { 'Location': safeRedirectUrl });
       res.end();
     }
     return true;
@@ -634,7 +659,8 @@ async function handleReviewRequest(req, res) {
       const action = data.action;
 
       const tokenRecord = db.prepare('SELECT * FROM review_tokens WHERE token = ?').get(token);
-      if (!tokenRecord || tokenRecord.used_at) {
+      const isExpired = !tokenRecord || !tokenRecord.expires_at || isNaN(new Date(tokenRecord.expires_at).getTime()) || new Date(tokenRecord.expires_at) < new Date();
+      if (!tokenRecord || tokenRecord.used_at || isExpired) {
         res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end('<h1>Action Failed</h1><p>Invalid or expired token.</p>');
         return true;
@@ -1403,6 +1429,270 @@ async function handleReviewRequest(req, res) {
     return true;
   }
 
+  // ── 2B2. Market Discovery Candidate Detail View (GET /admin/market-discovery/candidate) ──
+  if (pathname === '/admin/market-discovery/candidate' && req.method === 'GET') {
+    const candidateId = Number(parsedUrl.query.id);
+    const candidate = db.prepare('SELECT * FROM discovery_candidates WHERE id = ?').get(candidateId);
+    if (!candidate) {
+      res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<h1>Candidate Not Found</h1><p>No discovery candidate found for requested ID.</p><p><a href="/admin#market-discovery">&larr; Back to Market Discovery</a></p>`);
+      return true;
+    }
+
+    let valBadge = 'badge-waiting';
+    if (candidate.validation_status === 'qualified') valBadge = 'badge-published';
+    else if (candidate.validation_status === 'rejected') valBadge = 'badge-rejected';
+
+    let infBadge = '<span class="badge badge-draft" style="font-size:0.75rem;">Heuristic Fallback</span>';
+    if (candidate.inference_mode === 'gemini') {
+      infBadge = '<span class="badge" style="background:#dbeafe; color:#1d4ed8; font-size:0.75rem;">⚡ Gemini AI</span>';
+    } else if (candidate.inference_mode === 'mock') {
+      infBadge = '<span class="badge" style="background:#fef3c7; color:#b45309; font-size:0.75rem;">Mock</span>';
+    }
+
+    let metaObj = {};
+    try {
+      if (candidate.metadata_json) {
+        metaObj = JSON.parse(candidate.metadata_json);
+      }
+    } catch (_) {}
+    let modelName = metaObj.model || (candidate.inference_mode === 'gemini' ? 'gemini-2.5-flash' : (candidate.inference_mode === 'mock' ? 'Mock Simulator' : 'Rule-based Heuristics'));
+
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="UTF-8">
+  <title>Candidate Details: ${escapeHtml(candidate.name)}</title>
+  <style>
+    body { font-family: -apple-system, system-ui, sans-serif; background: #f8fafc; color: #1e293b; max-width: 1100px; margin: 2rem auto; padding: 0 1.5rem; line-height: 1.5; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+    h1 { font-size: 1.6rem; color: #0f172a; margin-top: 0; margin-bottom: 0.5rem; }
+    h2 { font-size: 1.15rem; color: #1e293b; margin-top: 0; margin-bottom: 1rem; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.5rem; }
+    .meta-bar { display: flex; flex-wrap: wrap; gap: 1.25rem; background: #f1f5f9; padding: 0.75rem 1rem; border-radius: 6px; font-size: 0.85rem; margin-bottom: 1.5rem; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+    .badge { padding: 0.25rem 0.5rem; border-radius: 4px; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; display: inline-block; }
+    .badge-published { background: #dcfce7; color: #15803d; }
+    .badge-waiting { background: #fef3c7; color: #b45309; }
+    .badge-rejected { background: #fee2e2; color: #b91c1c; }
+    .badge-draft { background: #e2e8f0; color: #475569; }
+    .evidence-box { background: #f8fafc; border-left: 4px solid #2563eb; padding: 0.85rem 1.2rem; border-radius: 4px; font-size: 0.95rem; color: #334155; line-height: 1.6; margin: 0.5rem 0; font-style: italic; }
+    .btn { padding: 0.4rem 0.85rem; border-radius: 4px; border: none; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; font-size: 0.8rem; }
+    .btn-qualify { background: #16a34a; color: #fff; }
+    .btn-review { background: #d97706; color: #fff; }
+    .btn-reject { background: #dc2626; color: #fff; }
+    dt { font-size: 0.8rem; color: #64748b; font-weight: 600; text-transform: uppercase; margin-top: 0.75rem; }
+    dd { font-size: 0.95rem; color: #0f172a; margin-left: 0; margin-bottom: 0.5rem; font-weight: 500; }
+  </style>
+</head>
+<body>
+  <div style="margin-bottom: 1rem;">
+    <a href="/admin#market-discovery" class="btn" style="background:#f1f5f9; color:#1e293b; border:1px solid #cbd5e1;">&larr; Back to Market Discovery</a>
+  </div>
+
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:1rem;">
+      <div>
+        <h1>${escapeHtml(candidate.name)}</h1>
+        <div style="font-size:0.85rem; color:#64748b;">
+          Candidate ID: <code>#${candidate.id}</code> &middot; Discovered: ${escapeHtml(candidate.first_discovered_at ? candidate.first_discovered_at.slice(0, 19).replace('T', ' ') : 'N/A')}
+        </div>
+      </div>
+      <div style="display:flex; gap:0.5rem; align-items:center;">
+        <span class="badge ${valBadge}">Validation: ${escapeHtml(candidate.validation_status)}</span>
+        ${infBadge}
+      </div>
+    </div>
+  </div>
+
+  <div class="meta-bar">
+    <div><strong>Confidence Score:</strong> ${Math.round((candidate.confidence_score || 0.5) * 100)}%</div>
+    <div><strong>Inference Mode &amp; Model:</strong> ${infBadge} <code>${escapeHtml(modelName)}</code></div>
+    <div><strong>Product Category:</strong> ${escapeHtml(candidate.product_category || 'CRM')}</div>
+    <div><strong>Source Type:</strong> <code>${escapeHtml(candidate.source_type)}</code></div>
+    <div><strong>Times Seen:</strong> ${candidate.source_count || 1}</div>
+    <div><strong>Last Seen:</strong> ${escapeHtml(candidate.last_seen_at ? candidate.last_seen_at.slice(0, 10) : 'N/A')}</div>
+  </div>
+
+  <!-- 1. Candidate & Company Profile -->
+  <div class="card">
+    <h2>1. Candidate &amp; Company Profile</h2>
+    <div class="grid-2">
+      <div>
+        <dl>
+          <dt>Candidate Name</dt>
+          <dd><strong>${escapeHtml(candidate.name)}</strong></dd>
+          
+          <dt>Company Name</dt>
+          <dd>${escapeHtml(candidate.company_name || '—')}</dd>
+          
+          <dt>Official Website</dt>
+          <dd>
+            ${candidate.official_website ? `<a href="${escapeHtml(candidate.official_website)}" target="_blank" style="color:#2563eb;">${escapeHtml(candidate.official_website)} &nearr;</a>` : '<span style="color:#94a3b8;">Not extracted</span>'}
+          </dd>
+
+          <dt>Normalized Domain</dt>
+          <dd><code>${escapeHtml(candidate.normalized_domain || '—')}</code></dd>
+        </dl>
+      </div>
+      <div>
+        <dl>
+          <dt>Product Category</dt>
+          <dd>${escapeHtml(candidate.product_category || 'CRM')}</dd>
+
+          <dt>Pricing Page URL</dt>
+          <dd>
+            ${candidate.pricing_url ? `<a href="${escapeHtml(candidate.pricing_url)}" target="_blank" style="color:#2563eb;">${escapeHtml(candidate.pricing_url)} &nearr;</a>` : '<span style="color:#94a3b8;">None extracted</span>'}
+          </dd>
+
+          <dt>Short Description</dt>
+          <dd style="font-size:0.9rem; line-height:1.6; color:#334155;">
+            ${escapeHtml(candidate.short_description || 'No description recorded during discovery.')}
+          </dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Source Provenance & Discovery Analysis -->
+  <div class="card">
+    <h2>2. Source Provenance &amp; Discovery Analysis</h2>
+    <dl>
+      <dt>Source Type</dt>
+      <dd><span class="badge badge-draft">${escapeHtml(candidate.source_type)}</span></dd>
+
+      <dt>Source URL &amp; Document Title</dt>
+      <dd>
+        ${candidate.source_title ? `<strong>${escapeHtml(candidate.source_title)}</strong><br>` : ''}
+        ${candidate.source_url ? `<a href="${escapeHtml(candidate.source_url)}" target="_blank" style="color:#2563eb; font-size:0.9rem;">${escapeHtml(candidate.source_url)} &nearr;</a>` : '<span style="color:#94a3b8;">No source link recorded</span>'}
+      </dd>
+
+      <dt>Discovery Reason / Query</dt>
+      <dd style="color:#475569; font-size:0.9rem;">
+        ${escapeHtml(candidate.discovery_reason || 'Identified via automated multi-source market scan.')}
+      </dd>
+
+      <dt>Duplicate Check Result</dt>
+      <dd>
+        ${candidate.duplicate_provider_name 
+          ? `<span style="color:#b45309; font-weight:600;">⚠️ Matches existing directory provider: <strong>${escapeHtml(candidate.duplicate_provider_name)}</strong> (ID #${candidate.duplicate_of_id})</span>`
+          : '<span style="color:#15803d; font-weight:600;">✅ Unique candidate &mdash; no duplicate directory provider matched</span>'
+        }
+      </dd>
+
+      ${candidate.rejection_reason ? `
+        <dt>Rejection Reason</dt>
+        <dd style="color:#dc2626; font-weight:600;">${escapeHtml(candidate.rejection_reason)}</dd>
+      ` : ''}
+
+      ${Object.keys(metaObj).length > 0 ? `
+        <dt>Discovery Metadata</dt>
+        <dd style="margin-top:0.35rem;">
+          <pre style="background:#f8fafc; border:1px solid #e2e8f0; padding:0.6rem; border-radius:4px; font-size:0.8rem; overflow-x:auto; margin:0;">${escapeHtml(JSON.stringify(metaObj, null, 2))}</pre>
+        </dd>
+      ` : ''}
+    </dl>
+  </div>
+
+  <!-- 3. Grounding Evidence & Excerpts -->
+  <div class="card">
+    <h2>3. Extracted Evidence &amp; Grounding Excerpts</h2>
+    
+    <div style="margin-bottom: 1.25rem;">
+      <strong style="font-size:0.9rem; color:#475569;">Supporting Source Excerpt:</strong>
+      ${candidate.supporting_excerpt && candidate.supporting_excerpt.trim() ? `
+        <div class="evidence-box">
+          &ldquo;${escapeHtml(candidate.supporting_excerpt.trim())}&rdquo;
+        </div>
+      ` : `
+        <div style="background:#fef3c7; color:#92400e; padding:0.75rem 1rem; border-radius:6px; border:1px solid #fde68a; font-size:0.85rem; margin-top:0.35rem;">
+          ⚠️ <strong>Evidence snippet unavailable:</strong> No raw source excerpt was captured from the source during automated discovery.
+        </div>
+      `}
+    </div>
+
+    <div style="margin-bottom: 1.25rem;">
+      <strong style="font-size:0.9rem; color:#475569;">India Relevance Evidence:</strong>
+      ${candidate.india_relevance_evidence && candidate.india_relevance_evidence.trim() ? `
+        <div class="evidence-box">
+          &ldquo;${escapeHtml(candidate.india_relevance_evidence.trim())}&rdquo;
+        </div>
+      ` : `
+        <div style="color:#64748b; font-size:0.85rem; margin-top:0.35rem;">
+          No specific India localization excerpt recorded.
+        </div>
+      `}
+    </div>
+
+    <div style="margin-top: 1rem;">
+      <strong style="font-size:0.9rem; color:#475569;">Detected SME Feature Indicators:</strong>
+      <div style="display:flex; gap:1.5rem; margin-top:0.5rem; flex-wrap:wrap; font-size:0.85rem;">
+        <div>WhatsApp Business Support: <strong>${candidate.whatsapp_indication ? '✅ Detected' : '❌ Not detected'}</strong></div>
+        <div>Tally Prime Sync: <strong>${candidate.tally_indication ? '✅ Detected' : '❌ Not detected'}</strong></div>
+        <div>AI Features: <strong>${candidate.ai_indication ? '✅ Detected' : '❌ Not detected'}</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Available Editorial Actions -->
+  <div class="card" style="background:#f8fafc; border:1px solid #cbd5e1;">
+    <h2>4. Candidate Actions</h2>
+    <div style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:center;">
+      ${candidate.validation_status !== 'qualified' ? `
+        <form method="POST" action="/admin/market-discovery/qualify" style="display:inline;">
+          <input type="hidden" name="candidate_id" value="${candidate.id}">
+          <input type="hidden" name="redirect_to" value="/admin/market-discovery/candidate?id=${candidate.id}">
+          <button type="submit" class="btn btn-qualify">
+            ✅ Qualify Candidate
+          </button>
+        </form>
+      ` : `
+        <span style="color:#15803d; font-weight:700; font-size:0.85rem;">✅ Candidate Qualified ${candidate.provider_id ? `(Linked to Provider #${candidate.provider_id})` : ''}</span>
+      `}
+
+      ${candidate.validation_status !== 'needs_review' ? `
+        <form method="POST" action="/admin/market-discovery/review" style="display:inline;">
+          <input type="hidden" name="candidate_id" value="${candidate.id}">
+          <input type="hidden" name="redirect_to" value="/admin/market-discovery/candidate?id=${candidate.id}">
+          <button type="submit" class="btn btn-review">
+            ⚠️ Mark for Review
+          </button>
+        </form>
+      ` : `
+        <span style="color:#b45309; font-weight:600; font-size:0.85rem;">⚠️ Status: In Review Queue</span>
+      `}
+
+      ${candidate.validation_status !== 'rejected' ? `
+        <form method="POST" action="/admin/market-discovery/reject" style="display:inline;">
+          <input type="hidden" name="candidate_id" value="${candidate.id}">
+          <input type="hidden" name="redirect_to" value="/admin/market-discovery/candidate?id=${candidate.id}">
+          <input type="text" name="reason" placeholder="Rejection reason..." style="font-size:0.8rem; padding:4px 8px; border:1px solid #cbd5e1; border-radius:4px; margin-right:4px;">
+          <button type="submit" class="btn btn-reject" onclick="return confirm('Reject candidate ${escapeHtml(candidate.name)}?');">
+            ❌ Reject Candidate
+          </button>
+        </form>
+      ` : `
+        <span style="color:#dc2626; font-weight:600; font-size:0.85rem;">❌ Candidate Rejected</span>
+      `}
+
+      ${candidate.validation_status === 'qualified' && candidate.provider_id ? `
+        <form method="POST" action="/admin/research-provider" style="display:inline;">
+          <input type="hidden" name="provider_id" value="${candidate.provider_id}">
+          <input type="hidden" name="redirect_to" value="/admin#provider-lifecycle">
+          <button type="submit" class="btn" style="background:#0284c7; color:#fff;">
+            🔬 Run Deep Research
+          </button>
+        </form>
+      ` : ''}
+    </div>
+  </div>
+</body>
+</html>
+    `);
+    return true;
+  }
+
   // ── 2C. Provider Claims Evidence View (GET /admin/research/evidence) ─────────
   if (pathname === '/admin/research/evidence' && req.method === 'GET') {
     const providerId = Number(parsedUrl.query.provider_id);
@@ -1716,24 +2006,77 @@ async function handleReviewRequest(req, res) {
   // ── 3. Admin Dashboard (GET /admin) ────────────────────────────────────────
   if (pathname === '/admin' && req.method === 'GET') {
     const questions = db.prepare('SELECT * FROM questions ORDER BY id DESC').all();
-    const comparisons = db.prepare('SELECT * FROM provider_comparisons ORDER BY id DESC').all();
     const publishedCountRow = db.prepare("SELECT COUNT(*) as count FROM answers WHERE status = 'published'").get();
     const publishedCount = publishedCountRow?.count || 0;
-    const auditEntries = db.prepare("SELECT * FROM audit_log ORDER BY id DESC LIMIT 20").all();
     const socialQueue = db.prepare("SELECT * FROM social_publications ORDER BY id DESC").all();
 
-    const providerQASummary = db.prepare(`
-      SELECT p.id, p.name, p.slug,
-             COUNT(a.id) as total_qa,
-             SUM(CASE WHEN a.verification_status = 'PENDING' THEN 1 ELSE 0 END) as pending_count,
-             SUM(CASE WHEN a.verification_status = 'EXPERT_VERIFIED' THEN 1 ELSE 0 END) as verified_count,
-             SUM(CASE WHEN a.verification_status = 'REJECTED' THEN 1 ELSE 0 END) as rejected_count
-      FROM providers p
-      LEFT JOIN provider_answers a ON p.id = a.provider_id
-      GROUP BY p.id
-      HAVING total_qa > 0
-      ORDER BY p.name ASC
-    `).all();
+    // 1. Comparisons Query & Error Handling
+    let comparisons = [];
+    let comparisonsError = null;
+    try {
+      comparisons = db.prepare('SELECT * FROM provider_comparisons ORDER BY id DESC').all();
+    } catch (err) {
+      comparisonsError = err.message;
+    }
+
+    // 2. Audit Log Filtering & Retrieval
+    const auditEntityFilter = (parsedUrl.query.audit_entity || '').trim();
+    const auditActionFilter = (parsedUrl.query.audit_action || '').trim();
+    let auditSql = 'SELECT * FROM audit_log WHERE 1=1';
+    const auditParams = [];
+    if (auditEntityFilter && auditEntityFilter !== 'all') {
+      auditSql += ' AND entity_type = ?';
+      auditParams.push(auditEntityFilter);
+    }
+    if (auditActionFilter) {
+      auditSql += ' AND (action LIKE ? OR actor LIKE ?)';
+      auditParams.push(`%${auditActionFilter}%`, `%${auditActionFilter}%`);
+    }
+    auditSql += ' ORDER BY id DESC LIMIT 50';
+
+    let auditEntries = [];
+    let auditError = null;
+    let auditEntityTypes = [];
+    try {
+      auditEntries = db.prepare(auditSql).all(...auditParams);
+      auditEntityTypes = db.prepare('SELECT DISTINCT entity_type FROM audit_log WHERE entity_type IS NOT NULL ORDER BY entity_type ASC').all().map(r => r.entity_type);
+    } catch (err) {
+      auditError = err.message;
+    }
+
+    // 3. Provider Q&A Summary & Detailed Items
+    let providerQASummary = [];
+    let providerQAError = null;
+    const providerQADetails = {};
+    try {
+      providerQASummary = db.prepare(`
+        SELECT p.id, p.name, p.slug, p.status as provider_status,
+               COUNT(DISTINCT pqa.question_id) as total_associated,
+               COUNT(DISTINCT a.id) as total_qa,
+               SUM(CASE WHEN a.verification_status = 'PENDING' THEN 1 ELSE 0 END) as pending_count,
+               SUM(CASE WHEN a.verification_status = 'EXPERT_VERIFIED' THEN 1 ELSE 0 END) as verified_count,
+               SUM(CASE WHEN a.verification_status = 'REJECTED' THEN 1 ELSE 0 END) as rejected_count
+        FROM providers p
+        LEFT JOIN provider_question_associations pqa ON p.id = pqa.provider_id
+        LEFT JOIN provider_answers a ON p.id = a.provider_id
+        GROUP BY p.id
+        HAVING total_qa > 0 OR total_associated > 0
+        ORDER BY p.name ASC
+      `).all();
+
+      const allAnswersWithQ = db.prepare(`
+        SELECT a.id as answer_id, a.provider_id, a.verification_status, q.cleaned_question, q.question_text
+        FROM provider_answers a
+        JOIN provider_questions q ON a.question_id = q.id
+        ORDER BY a.provider_id, a.id ASC
+      `).all();
+      for (const item of allAnswersWithQ) {
+        if (!providerQADetails[item.provider_id]) providerQADetails[item.provider_id] = [];
+        providerQADetails[item.provider_id].push(item);
+      }
+    } catch (err) {
+      providerQAError = err.message;
+    }
 
     const allProvidersLifecycle = db.prepare(`
       SELECT p.*,
@@ -2056,6 +2399,10 @@ async function handleReviewRequest(req, res) {
             </td>
             <td>
               <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                <a href="/admin/market-discovery/candidate?id=${c.id}" class="btn" style="background:#2563eb; color:#fff; font-size:0.7rem; padding:2px 6px; text-decoration:none; display:inline-block;">
+                  View Details
+                </a>
+
                 ${c.validation_status !== 'qualified' ? `
                   <form method="POST" action="/admin/market-discovery/qualify" style="display:inline;">
                     <input type="hidden" name="candidate_id" value="${c.id}">
@@ -2069,7 +2416,7 @@ async function handleReviewRequest(req, res) {
                   <form method="POST" action="/admin/market-discovery/review" style="display:inline;">
                     <input type="hidden" name="candidate_id" value="${c.id}">
                     <button type="submit" class="btn" style="background:#d97706; color:#fff; font-size:0.7rem; padding:2px 6px;">
-                      Review
+                      Mark for Review
                     </button>
                   </form>
                 ` : ''}
@@ -2489,8 +2836,21 @@ async function handleReviewRequest(req, res) {
   </div>
 
   <!-- Provider Q&A Verification Section -->
-  <div class="card">
-    <h2>Gemini Provider Q&amp;A Research &amp; Expert Verification</h2>
+  <div class="card" id="provider-qa">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
+      <h2 style="margin:0;">Gemini Provider Q&amp;A Research &amp; Expert Verification</h2>
+      <span style="font-size:0.8rem; color:#64748b;">Total Providers with Q&amp;A: <strong>${providerQASummary.length}</strong></span>
+    </div>
+    <p style="color:#64748b; font-size:0.85rem; margin-top:0; margin-bottom:1rem;">
+      Independent expert verification of Gemini-researched customer FAQs and community questions. Answers are published only after verification.
+    </p>
+
+    ${providerQAError ? `
+      <div style="background:#fee2e2; color:#b91c1c; padding:0.75rem 1rem; border-radius:6px; border:1px solid #fecaca; font-size:0.85rem; margin-bottom:1rem;">
+        ⚠️ <strong>Provider Q&amp;A Query Error:</strong> ${escapeHtml(providerQAError)}
+      </div>
+    ` : ''}
+
     <table>
       <thead>
         <tr>
@@ -2504,46 +2864,90 @@ async function handleReviewRequest(req, res) {
         </tr>
       </thead>
       <tbody>
-        ${providerQASummary.length === 0 ? '<tr><td colspan="7" style="text-align:center; color:#94a3b8;">No provider Q&A research found. Run <code>node src/cli.js provider-faq batch</code></td></tr>' : ''}
+        ${providerQASummary.length === 0 ? '<tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:1.5rem;">No provider Q&A research found. Run <code>node src/cli.js provider-faq batch</code> to generate research.</td></tr>' : ''}
         ${providerQASummary.map(p => {
-      const tok = db.prepare('SELECT token FROM review_tokens WHERE provider_id = ? AND used_at IS NULL ORDER BY id DESC LIMIT 1').get(p.id);
-      return `
+          const tok = db.prepare(`
+            SELECT token, expires_at, used_at FROM review_tokens 
+            WHERE provider_id = ? AND used_at IS NULL 
+            ORDER BY id DESC LIMIT 1
+          `).get(p.id);
+          const isTokExpired = tok && tok.expires_at && new Date(tok.expires_at) < new Date();
+          const qaItems = providerQADetails[p.id] || [];
+
+          return `
           <tr>
             <td>
-              <strong><a href="/providers/${p.slug}.html" target="_blank">${p.name}</a></strong>
+              <strong><a href="/providers/${escapeHtml(p.slug)}.html" target="_blank" style="color:#0f172a; text-decoration:none;">${escapeHtml(p.name)}</a></strong>
+              ${qaItems.length > 0 ? `
+                <details style="margin-top:0.35rem;">
+                  <summary style="font-size:0.75rem; color:#2563eb; cursor:pointer;">
+                    View Q&amp;A Questions (${qaItems.length}) &darr;
+                  </summary>
+                  <ul style="margin:0.35rem 0; padding-left:1.2rem; font-size:0.75rem; color:#475569; max-height:160px; overflow-y:auto;">
+                    ${qaItems.map(q => `
+                      <li style="margin-bottom:3px;">
+                        <span class="badge ${q.verification_status === 'EXPERT_VERIFIED' ? 'badge-published' : q.verification_status === 'REJECTED' ? 'badge-rejected' : 'badge-waiting'}" style="font-size:0.65rem; padding:1px 4px;">${escapeHtml(q.verification_status)}</span>
+                        ${escapeHtml(q.cleaned_question || q.question_text || '')}
+                      </li>
+                    `).join('')}
+                  </ul>
+                </details>
+              ` : ''}
             </td>
-            <td>${p.total_qa}</td>
-            <td><span class="badge ${p.pending_count > 0 ? 'badge-review_pending' : 'badge-draft'}">${p.pending_count}</span></td>
-            <td><span class="badge badge-published">${p.verified_count}</span></td>
-            <td><span class="badge ${p.rejected_count > 0 ? 'badge-rejected' : 'badge-draft'}">${p.rejected_count}</span></td>
+            <td>${p.total_qa || p.total_associated || 0}</td>
+            <td><span class="badge ${p.pending_count > 0 ? 'badge-review_pending' : 'badge-draft'}">${p.pending_count || 0}</span></td>
+            <td><span class="badge badge-published">${p.verified_count || 0}</span></td>
+            <td><span class="badge ${p.rejected_count > 0 ? 'badge-rejected' : 'badge-draft'}">${p.rejected_count || 0}</span></td>
             <td>
-              ${tok ? `<a href="/review?token=${tok.token}" target="_blank" style="color:#2563eb; font-size:0.85rem; font-weight:600;">🔗 Open Review Portal</a>` : '<span style="color:#94a3b8; font-size:0.8rem;">No active token</span>'}
+              ${tok && !isTokExpired ? `
+                <a href="/review?token=${escapeHtml(tok.token)}" target="_blank" style="color:#2563eb; font-size:0.85rem; font-weight:600;">🔗 Open Review Portal</a>
+              ` : tok && isTokExpired ? `
+                <span class="badge badge-rejected" style="font-size:0.7rem;">⚠️ Link Expired</span>
+              ` : `
+                <span style="color:#94a3b8; font-size:0.8rem;">No active token</span>
+              `}
             </td>
             <td>
               <form method="POST" action="/admin/send-review-email" style="display:inline;">
                 <input type="hidden" name="type" value="provider">
                 <input type="hidden" name="id" value="${p.id}">
+                <input type="hidden" name="redirect_to" value="/admin#provider-qa">
                 <button type="submit" class="btn" style="background:#0284c7; color:#fff; font-size:0.75rem; padding: 3px 8px;">
-                  ${tok ? 'Resend' : 'Send'} Review Email
+                  ${tok && !isTokExpired ? 'Resend' : 'Generate'} Review Email
                 </button>
               </form>
             </td>
           </tr>
           `;
-    }).join('')}
+        }).join('')}
       </tbody>
     </table>
   </div>
 
   <!-- Provider Comparisons Section -->
-  <div class="card">
-    <h2>Gemini Provider Comparisons &amp; Research Verification</h2>
+  <div class="card" id="comparisons">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
+      <h2 style="margin:0;">Gemini Provider Comparisons &amp; Research Verification</h2>
+      <span style="font-size:0.8rem; color:#64748b;">Total Comparisons: <strong>${comparisons.length}</strong></span>
+    </div>
+    <p style="color:#64748b; font-size:0.85rem; margin-top:0; margin-bottom:1rem;">
+      In-depth competitive CRM comparisons for Indian MSMEs. Comparisons require expert review and admin publishing approval.
+    </p>
+
+    ${comparisonsError ? `
+      <div style="background:#fee2e2; color:#b91c1c; padding:0.75rem 1rem; border-radius:6px; border:1px solid #fecaca; font-size:0.85rem; margin-bottom:1rem;">
+        ⚠️ <strong>Comparisons Query Error:</strong> ${escapeHtml(comparisonsError)}
+      </div>
+    ` : ''}
+
     <table>
       <thead>
         <tr>
           <th>ID</th>
           <th>Comparison Title</th>
+          <th>Compared Providers</th>
           <th>Status</th>
+          <th>Publication State</th>
           <th>Email Notification</th>
           <th>Expert</th>
           <th>Reviewed At</th>
@@ -2551,46 +2955,77 @@ async function handleReviewRequest(req, res) {
         </tr>
       </thead>
       <tbody>
-        ${comparisons.length === 0 ? '<tr><td colspan="7" style="text-align:center; color:#94a3b8;">No provider comparisons yet. Run <code>node src/cli.js research compare ...</code></td></tr>' : ''}
+        ${comparisons.length === 0 ? '<tr><td colspan="9" style="text-align:center; color:#94a3b8; padding:1.5rem;">No provider comparisons yet. Run <code>node src/cli.js research compare ...</code></td></tr>' : ''}
         ${comparisons.map(c => {
-      const tok = db.prepare('SELECT token FROM review_tokens WHERE comparison_id = ? AND used_at IS NULL ORDER BY id DESC LIMIT 1').get(c.id);
-      return `
+          const tok = db.prepare(`
+            SELECT token, expires_at, used_at FROM review_tokens 
+            WHERE comparison_id = ? AND used_at IS NULL 
+            ORDER BY id DESC LIMIT 1
+          `).get(c.id);
+          const isTokExpired = tok && tok.expires_at && new Date(tok.expires_at) < new Date();
+
+          let providerNames = '—';
+          try {
+            if (c.comparison_data) {
+              const cData = JSON.parse(c.comparison_data);
+              if (Array.isArray(cData.providers) && cData.providers.length > 0) {
+                providerNames = cData.providers.map(p => p.name || p.slug).filter(Boolean).join(' vs ');
+              }
+            }
+          } catch (_) {}
+
+          return `
           <tr>
             <td>#${c.id}</td>
             <td>
-              <strong>${c.title}</strong>
-              ${tok ? `<div style="margin-top:4px;"><a href="/review?token=${tok.token}" target="_blank" style="color:#2563eb; font-size:0.85rem; font-weight:600;">🔗 Open Review Portal</a></div>` : ''}
+              <strong>${escapeHtml(c.title)}</strong>
+              ${tok && !isTokExpired ? `<div style="margin-top:4px;"><a href="/review?token=${escapeHtml(tok.token)}" target="_blank" style="color:#2563eb; font-size:0.85rem; font-weight:600;">🔗 Open Review Portal</a></div>` : ''}
             </td>
-            <td><span class="badge badge-${c.status}">${c.status}</span></td>
+            <td style="font-size:0.85rem; color:#334155;"><strong>${escapeHtml(providerNames)}</strong></td>
+            <td><span class="badge badge-${escapeHtml(c.status)}">${escapeHtml(c.status)}</span></td>
             <td>
-              <span class="badge badge-${c.review_email_status}">${c.review_email_status}</span>
+              ${c.status === 'published' ? `
+                <span class="badge badge-published">Published</span>
+                <a href="/comparisons/${escapeHtml(c.slug)}.html" target="_blank" style="color:#16a34a; font-weight:700; text-decoration:underline; font-size:0.8rem; margin-left:4px;">View Live &nearr;</a>
+              ` : c.status === 'approved' ? `
+                <span class="badge badge-waiting">Approved (Ready)</span>
+              ` : c.status === 'rejected' ? `
+                <span class="badge badge-rejected">Rejected</span>
+              ` : `
+                <span class="badge badge-draft">Draft</span>
+              `}
+            </td>
+            <td>
+              <span class="badge badge-${escapeHtml(c.review_email_status || 'not_sent')}">${escapeHtml(c.review_email_status || 'not_sent')}</span>
               ${c.status !== 'published' ? `
                 <form method="POST" action="/admin/send-review-email" style="display:inline; margin-left:6px;">
                   <input type="hidden" name="type" value="comparison">
                   <input type="hidden" name="id" value="${c.id}">
+                  <input type="hidden" name="redirect_to" value="/admin#comparisons">
                   <button type="submit" class="btn" style="background:#0284c7; color:#fff; font-size:0.75rem; padding: 2px 6px;">
-                    ${c.review_email_status === 'sent' ? 'Resend' : 'Send'} Email
+                    ${c.review_email_status === 'sent' && !isTokExpired ? 'Resend' : 'Send'} Email
                   </button>
                 </form>
               ` : ''}
             </td>
-            <td>${c.expert_id || '—'}</td>
-            <td style="font-size: 0.85rem;">${c.expert_reviewed_at ? c.expert_reviewed_at.slice(0, 10) : '—'}</td>
+            <td>${escapeHtml(c.expert_id || '—')}</td>
+            <td style="font-size: 0.85rem;">${escapeHtml(c.expert_reviewed_at ? c.expert_reviewed_at.slice(0, 10) : '—')}</td>
             <td>
               ${c.status === 'approved' ? `
                 <form method="POST" action="/admin/publish-comparison" style="display:inline;">
                   <input type="hidden" name="comparison_id" value="${c.id}">
+                  <input type="hidden" name="redirect_to" value="/admin#comparisons">
                   <button type="submit" class="btn btn-pub">Publish Comparison</button>
                 </form>
               ` : c.status === 'published' ? `
-                <a href="/comparisons/${c.slug}.html" target="_blank" style="color:#2563eb; font-weight:700; text-decoration:underline;">View Live &rarr;</a>
+                <a href="/comparisons/${escapeHtml(c.slug)}.html" target="_blank" style="color:#2563eb; font-weight:700; text-decoration:underline;">View Live &rarr;</a>
               ` : `
-                <span style="color:#94a3b8; font-size: 0.9rem;">Review required</span>
+                <span style="color:#94a3b8; font-size: 0.85rem;">Review required</span>
               `}
             </td>
           </tr>
           `;
-    }).join('')}
+        }).join('')}
       </tbody>
     </table>
   </div>
@@ -2788,8 +3223,35 @@ async function handleReviewRequest(req, res) {
     </table>
   </div>
 
-  <div class="card">
-    <h2>Recent Audit Log &amp; Diffs</h2>
+  <div class="card" id="audit-log">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+      <h2 style="margin:0;">Recent Audit Log &amp; Diffs</h2>
+      <span style="font-size:0.8rem; color:#64748b;">Showing ${auditEntries.length} entries (Sorted by most recent)</span>
+    </div>
+
+    <!-- Audit Log Filter Bar -->
+    <form method="GET" action="/admin" style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:1rem; background:#f8fafc; padding:0.6rem 0.8rem; border-radius:6px; border:1px solid #e2e8f0;">
+      <label style="font-size:0.8rem; font-weight:600; color:#475569;">Entity Type:</label>
+      <select name="audit_entity" style="font-size:0.8rem; padding:3px 6px; border:1px solid #cbd5e1; border-radius:4px; background:#fff;">
+        <option value="all">All Entities</option>
+        ${auditEntityTypes.map(t => `<option value="${escapeHtml(t)}" ${auditEntityFilter === t ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}
+      </select>
+
+      <label style="font-size:0.8rem; font-weight:600; color:#475569; margin-left:0.5rem;">Action / Actor Search:</label>
+      <input type="text" name="audit_action" value="${escapeHtml(auditActionFilter)}" placeholder="Search action or actor..." style="font-size:0.8rem; padding:3px 6px; border:1px solid #cbd5e1; border-radius:4px; min-width:180px;">
+
+      <button type="submit" class="btn" style="background:#0f172a; color:#fff; font-size:0.75rem; padding:4px 10px;">Filter Log</button>
+      ${(auditEntityFilter && auditEntityFilter !== 'all') || auditActionFilter ? `
+        <a href="/admin#audit-log" style="font-size:0.75rem; color:#dc2626; text-decoration:none; margin-left:4px; font-weight:600;">&times; Reset Filter</a>
+      ` : ''}
+    </form>
+
+    ${auditError ? `
+      <div style="background:#fee2e2; color:#b91c1c; padding:0.75rem 1rem; border-radius:6px; border:1px solid #fecaca; font-size:0.85rem; margin-bottom:1rem;">
+        ⚠️ <strong>Audit Log Query Error:</strong> ${escapeHtml(auditError)}
+      </div>
+    ` : ''}
+
     <table>
       <thead>
         <tr>
@@ -2797,19 +3259,37 @@ async function handleReviewRequest(req, res) {
           <th>Entity</th>
           <th>Action</th>
           <th>Actor</th>
-          <th>Diff Summary</th>
+          <th>Change Details</th>
         </tr>
       </thead>
       <tbody>
-        ${auditEntries.map(a => `
-          <tr>
-            <td style="font-size:0.8rem;">${a.created_at}</td>
-            <td>${a.entity_type} #${a.entity_id}</td>
-            <td><strong>${a.action}</strong></td>
-            <td>${a.actor || 'system'}</td>
-            <td style="font-size:0.8rem; font-family:monospace;">${a.diff_json ? a.diff_json.slice(0, 80) + '...' : ''}</td>
-          </tr>
-        `).join('')}
+        ${auditEntries.length === 0 ? `
+          <tr><td colspan="5" style="text-align:center; color:#64748b; padding:1.5rem;">No audit records found matching your filter criteria.</td></tr>
+        ` : auditEntries.map(a => {
+          let detailsHtml = '<span style="color:#94a3b8; font-size:0.8rem;">None recorded</span>';
+          if (a.diff_json && a.diff_json.trim()) {
+            try {
+              const parsed = JSON.parse(a.diff_json);
+              detailsHtml = `
+                <details>
+                  <summary style="cursor:pointer; color:#2563eb; font-size:0.75rem; font-family:sans-serif;">View Details</summary>
+                  <pre style="margin:4px 0 0 0; padding:4px 6px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:4px; font-size:0.75rem; max-height:120px; overflow:auto;">${escapeHtml(JSON.stringify(parsed, null, 2))}</pre>
+                </details>
+              `;
+            } catch (_) {
+              detailsHtml = `<span style="font-size:0.8rem; font-family:monospace;">${escapeHtml(a.diff_json)}</span>`;
+            }
+          }
+          return `
+            <tr>
+              <td style="font-size:0.8rem; white-space:nowrap;">${escapeHtml(a.created_at || '—')}</td>
+              <td style="font-size:0.85rem;"><span class="badge badge-draft" style="font-size:0.7rem;">${escapeHtml(a.entity_type)}</span> <code>#${escapeHtml(String(a.entity_id))}</code></td>
+              <td><strong>${escapeHtml(a.action)}</strong></td>
+              <td style="font-size:0.85rem;">${escapeHtml(a.actor || 'system')}</td>
+              <td>${detailsHtml}</td>
+            </tr>
+          `;
+        }).join('')}
       </tbody>
     </table>
   </div>
@@ -2891,7 +3371,7 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const pId = data.provider_id;
     const actor = data.actor || 'Sakshi Mishra';
-    const redirectTo = data.redirect_to || '/admin#publishing-queue';
+    const redirectTo = safeInternalRedirect(data.redirect_to, '/admin#publishing-queue');
     try {
       return await executeWithDurability(res, redirectTo, async () => {
         await publishProvider(pId, actor);
@@ -2908,7 +3388,7 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const pId = data.provider_id ? Number(data.provider_id) : null;
     const slug = data.slug;
-    const redirectTo = data.redirect_to || '/admin#provider-lifecycle';
+    const redirectTo = safeInternalRedirect(data.redirect_to, '/admin#provider-lifecycle');
     try {
       let prov = null;
       if (pId) {
@@ -2948,7 +3428,7 @@ async function handleReviewRequest(req, res) {
   if (pathname === '/admin/research/batch' && req.method === 'POST') {
     const data = await parseBody(req);
     const limit = Number(data.limit) || 5;
-    const redirectTo = data.redirect_to || '/admin#provider-lifecycle';
+    const redirectTo = safeInternalRedirect(data.redirect_to, '/admin#provider-lifecycle');
     try {
       const pyExec = getPythonExec();
       const scriptPath = path.resolve(__dirname, '../../engine/research.py');
@@ -2979,7 +3459,8 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const claimId = Number(data.claim_id);
     const claim = db.prepare('SELECT * FROM provider_claims WHERE id = ?').get(claimId);
-    const redirect = data.redirect_to || `/admin/research/evidence?provider_id=${claim ? claim.provider_id : ''}`;
+    const defaultRedirect = `/admin/research/evidence?provider_id=${claim ? claim.provider_id : ''}`;
+    const redirect = safeInternalRedirect(data.redirect_to, defaultRedirect);
     return await executeWithDurability(res, redirect, async () => {
       if (claim) {
         db.prepare(`
@@ -3001,7 +3482,8 @@ async function handleReviewRequest(req, res) {
     const claimId = Number(data.claim_id);
     const reason = data.reason || 'Rejected by expert';
     const claim = db.prepare('SELECT * FROM provider_claims WHERE id = ?').get(claimId);
-    const redirect = data.redirect_to || `/admin/research/evidence?provider_id=${claim ? claim.provider_id : ''}`;
+    const defaultRedirect = `/admin/research/evidence?provider_id=${claim ? claim.provider_id : ''}`;
+    const redirect = safeInternalRedirect(data.redirect_to, defaultRedirect);
     return await executeWithDurability(res, redirect, async () => {
       if (claim) {
         db.prepare(`
@@ -3022,7 +3504,8 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const claimId = Number(data.claim_id);
     const claim = db.prepare('SELECT * FROM provider_claims WHERE id = ?').get(claimId);
-    const redirect = data.redirect_to || `/admin/research/evidence?provider_id=${claim ? claim.provider_id : ''}`;
+    const defaultRedirect = `/admin/research/evidence?provider_id=${claim ? claim.provider_id : ''}`;
+    const redirect = safeInternalRedirect(data.redirect_to, defaultRedirect);
     return await executeWithDurability(res, redirect, async () => {
       if (claim) {
         db.prepare(`
@@ -3096,7 +3579,8 @@ async function handleReviewRequest(req, res) {
   if (pathname === '/admin/market-discovery/qualify' && req.method === 'POST') {
     const data = await parseBody(req);
     const candId = Number(data.candidate_id);
-    return await executeWithDurability(res, '/admin#market-discovery', async () => {
+    const redirect = safeInternalRedirect(data.redirect_to, '/admin#market-discovery');
+    return await executeWithDurability(res, redirect, async () => {
       const cand = db.prepare('SELECT * FROM discovery_candidates WHERE id = ?').get(candId);
       if (cand) {
         let provId = cand.provider_id;
@@ -3122,7 +3606,8 @@ async function handleReviewRequest(req, res) {
   if (pathname === '/admin/market-discovery/review' && req.method === 'POST') {
     const data = await parseBody(req);
     const candId = Number(data.candidate_id);
-    return await executeWithDurability(res, '/admin#market-discovery', async () => {
+    const redirect = safeInternalRedirect(data.redirect_to, '/admin#market-discovery');
+    return await executeWithDurability(res, redirect, async () => {
       db.prepare("UPDATE discovery_candidates SET validation_status = 'needs_review', updated_at = datetime('now') WHERE id = ?").run(candId);
       db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'marked_needs_review', '{}', 'admin')").run(candId);
     });
@@ -3132,7 +3617,8 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const candId = Number(data.candidate_id);
     const reason = data.reason || 'Manually rejected by admin';
-    return await executeWithDurability(res, '/admin#market-discovery', async () => {
+    const redirect = safeInternalRedirect(data.redirect_to, '/admin#market-discovery');
+    return await executeWithDurability(res, redirect, async () => {
       db.prepare("UPDATE discovery_candidates SET validation_status = 'rejected', rejection_reason = ?, updated_at = datetime('now') WHERE id = ?").run(reason, candId);
       db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'candidate_rejected_by_admin', ?, 'admin')").run(
         candId, JSON.stringify({ reason })
@@ -3144,7 +3630,8 @@ async function handleReviewRequest(req, res) {
     const data = await parseBody(req);
     const candId = Number(data.candidate_id);
     const provId = Number(data.provider_id);
-    return await executeWithDurability(res, '/admin#market-discovery', async () => {
+    const redirect = safeInternalRedirect(data.redirect_to, '/admin#market-discovery');
+    return await executeWithDurability(res, redirect, async () => {
       const prov = db.prepare('SELECT name FROM providers WHERE id = ?').get(provId);
       db.prepare("UPDATE discovery_candidates SET duplicate_of_id = ?, duplicate_provider_name = ?, updated_at = datetime('now') WHERE id = ?").run(provId, prov ? prov.name : 'Unknown', candId);
       db.prepare("INSERT INTO audit_log (entity_type, entity_id, action, diff_json, actor) VALUES ('discovery_candidate', ?, 'duplicate_resolved_by_admin', ?, 'admin')").run(
@@ -3265,4 +3752,4 @@ if (require.main === module) {
   })();
 }
 
-module.exports = { createServer, computeDiff, handleReviewRequest, checkPublishEligibility };
+module.exports = { createServer, computeDiff, handleReviewRequest, checkPublishEligibility, safeInternalRedirect };
