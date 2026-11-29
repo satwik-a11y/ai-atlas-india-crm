@@ -128,16 +128,17 @@ CREATE TABLE IF NOT EXISTS review_tokens (
 );
 
 CREATE TABLE IF NOT EXISTS provider_questions (
-  id               INTEGER PRIMARY KEY AUTOINCREMENT,
-  question_text    TEXT NOT NULL,
-  cleaned_question TEXT NOT NULL,
-  original_source  TEXT NOT NULL,
-  source_url       TEXT NOT NULL,
-  source_platform  TEXT NOT NULL,
-  discovered_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  frequency_score  REAL NOT NULL DEFAULT 1.0,
-  relevance_topic  TEXT,
-  created_at       TEXT NOT NULL DEFAULT (datetime('now'))
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_text       TEXT NOT NULL,
+  cleaned_question    TEXT NOT NULL,
+  original_source     TEXT NOT NULL,
+  source_url          TEXT NOT NULL,
+  source_platform     TEXT NOT NULL,
+  source_authenticity TEXT NOT NULL DEFAULT 'UNVERIFIED',
+  discovered_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  frequency_score     REAL NOT NULL DEFAULT 1.0,
+  relevance_topic     TEXT,
+  created_at          TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS provider_question_associations (

@@ -71,14 +71,14 @@ describe('Question-Driven CRM Provider Research & Expert Verification Tests', ()
 
     // Insert test questions
     const q1Res = db.prepare(`
-      INSERT INTO provider_questions (question_text, cleaned_question, original_source, source_url, source_platform, relevance_topic)
-      VALUES ('Test Q: How does Test QA CRM integrate with WhatsApp?', 'WhatsApp integration', 'youtube', 'https://youtube.com/test1', 'YouTube', 'whatsapp_leads')
+      INSERT INTO provider_questions (question_text, cleaned_question, original_source, source_url, source_platform, source_authenticity, relevance_topic)
+      VALUES ('Test Q: How does Test QA CRM integrate with WhatsApp?', 'WhatsApp integration', 'youtube', 'https://youtube.com/test1', 'YouTube', 'VERIFIED', 'whatsapp_leads')
     `).run();
     testQ1Id = q1Res.lastInsertRowid;
 
     const q2Res = db.prepare(`
-      INSERT INTO provider_questions (question_text, cleaned_question, original_source, source_url, source_platform, relevance_topic)
-      VALUES ('Test Q: Can Test QA CRM sync with Tally ERP 9 automatically?', 'Tally integration', 'hackernews', 'https://news.ycombinator.com/test2', 'Hacker News', 'tally_sync')
+      INSERT INTO provider_questions (question_text, cleaned_question, original_source, source_url, source_platform, source_authenticity, relevance_topic)
+      VALUES ('Test Q: Can Test QA CRM sync with Tally ERP 9 automatically?', 'Tally integration', 'hackernews', 'https://news.ycombinator.com/test2', 'Hacker News', 'INVALID', 'tally_sync')
     `).run();
     testQ2Id = q2Res.lastInsertRowid;
 
@@ -221,5 +221,175 @@ describe('Question-Driven CRM Provider Research & Expert Verification Tests', ()
     expect(indexHtml).toContain('Tally / GST');
     expect(indexHtml).toContain('TeleCRM');
     expect(indexHtml).toContain('Kylas');
+
+    // 4. Source links, platform names, and editorial disclaimer are present
+    expect(html).toContain('Editorial Disclaimer:');
+    expect(html).toContain('Questions are discovered from public internet discussions');
+    expect(html).toContain('https://youtube.com/test1');
+
+    // 5. Invalid source URLs must NEVER appear as clickable links in public HTML
+    expect(html).not.toContain('https://news.ycombinator.com/test2');
+    expect(html).toContain('AI-curated FAQ &mdash; community source not verified');
+  });
+
+  test('Source-authenticity remediation: invalid sources are never rendered as authentic links', async () => {
+    await build();
+    const providerHtmlPath = path.resolve(__dirname, '../dist/providers/test-qa-crm.html');
+    const html = fs.readFileSync(providerHtmlPath, 'utf8');
+
+    // Verified question Q1 has clickable link
+    expect(html).toContain('href="https://youtube.com/test1"');
+    expect(html).toContain('Discovered community discussion:');
+
+    // Invalid question Q2 must NOT have clickable link
+    expect(html).not.toContain('href="https://news.ycombinator.com/test2"');
+    expect(html).toContain('AI-curated FAQ &mdash; community source not verified');
+  });
+
+  test('Production published providers with invalid sources render AI-curated FAQ disclaimer', () => {
+    // Check CoreCRM generated HTML: invalid sources Q1-Q7 must not render synthetic links
+    const coreCrmHtmlPath = path.resolve(__dirname, '../dist/providers/corecrm.html');
+    if (fs.existsSync(coreCrmHtmlPath)) {
+      const coreHtml = fs.readFileSync(coreCrmHtmlPath, 'utf8');
+      expect(coreHtml).not.toContain('youtube.com/watch?v=crm-whatsapp-india');
+      expect(coreHtml).not.toContain('news.ycombinator.com/item?id=38192011');
+      expect(coreHtml).not.toContain('webapps.stackexchange.com/questions/crm-inr-pricing');
+      expect(coreHtml).not.toContain('bsky.app/profile/vyohm.bsky.social/post/crm-mobile-apps');
+      expect(coreHtml).toContain('AI-curated FAQ &mdash; community source not verified');
+    }
+  });
+
+  test('Graceful placeholder rendered for provider with zero community questions', async () => {
+    // Insert provider with 0 questions
+    db.prepare("DELETE FROM providers WHERE slug = 'test-zero-qa-crm'").run();
+    db.prepare(`
+      INSERT INTO providers (name, slug, official_website, category, description, pricing_inr_starting, features_json, status)
+      VALUES ('Zero QA CRM', 'test-zero-qa-crm', 'https://zeroqacrm.com', 'CRM', 'Zero QA provider test', 500, '{}', 'published')
+    `).run();
+
+    await build();
+
+    const providerHtmlPath = path.resolve(__dirname, '../dist/providers/test-zero-qa-crm.html');
+    expect(fs.existsSync(providerHtmlPath)).toBe(true);
+
+    const html = fs.readFileSync(providerHtmlPath, 'utf8');
+    expect(html).toContain('No community questions have been researched yet for Zero QA CRM');
+    expect(html).toContain('faq-empty-state');
+
+    // Cleanup
+    db.prepare("DELETE FROM providers WHERE slug = 'test-zero-qa-crm'").run();
+  });
+
+  describe('Claim-Driven Evidence Integrity Verification', () => {
+    const { spawnSync } = require('child_process');
+    const pyExec = [
+      'C:\\Users\\satqi\\AppData\\Local\\Python\\pythoncore-3.14-64\\python.exe',
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Python', 'pythoncore-3.14-64', 'python.exe') : null,
+      process.env.PYTHON_PATH,
+      'python3',
+      'python'
+    ].filter(Boolean).find(c => {
+      try { return fs.existsSync(c); } catch (_) { return false; }
+    }) || 'python';
+
+    test('1. Unrelated approved claim (pricing mentioning WhatsApp) does not verify whatsapp_api', () => {
+      const code = `
+import sys, json
+from engine.provider_qa import ProviderQAEngine
+engine = ProviderQAEngine(db_path=':memory:')
+provider = {'name': 'TestCRM', 'slug': 'testcrm', 'official_website': 'https://testcrm.com', 'source_url': None, 'india_pricing_inr': 500, 'vyohm_owned': 0}
+unrelated_claims = [{
+    'claim_category': 'pricing',
+    'claim_text': 'Base plan is ₹500/month; optional WhatsApp add-on incurs extra monthly fee',
+    'evidence_text': 'Verified pricing tier.',
+    'source_url': 'https://testcrm.com/pricing'
+}]
+ans = engine._generate_grounded_answer(provider, 'Can I capture WhatsApp leads?', 'whatsapp_leads', '2026-11-29', unrelated_claims)
+print(json.dumps({'is_verified': ans['claims'][0]['is_verified'], 'text': ans['answer_text']}))
+`;
+      const res = spawnSync(pyExec, ['-c', code], { encoding: 'utf8' });
+      expect(res.status).toBe(0);
+      const output = JSON.parse(res.stdout.trim());
+      expect(output.is_verified).toBe(false);
+      expect(output.text).toContain('currently unverified in official documentation');
+    });
+
+    test('2. Unverified mobile apps produce is_verified=false and unverified answer', () => {
+      const code = `
+import sys, json
+from engine.provider_qa import ProviderQAEngine
+engine = ProviderQAEngine(db_path=':memory:')
+provider = {'name': 'TestCRM', 'slug': 'testcrm', 'official_website': 'https://testcrm.com', 'source_url': None, 'india_pricing_inr': 500, 'vyohm_owned': 0}
+ans = engine._generate_grounded_answer(provider, 'Does this CRM provide mobile apps?', 'mobile_apps', '2026-11-29', [])
+print(json.dumps({'is_verified': ans['claims'][0]['is_verified'], 'text': ans['answer_text']}))
+`;
+      const res = spawnSync(pyExec, ['-c', code], { encoding: 'utf8' });
+      expect(res.status).toBe(0);
+      const output = JSON.parse(res.stdout.trim());
+      expect(output.is_verified).toBe(false);
+      expect(output.text).toContain('Native mobile app availability for TestCRM (Android and iOS) is currently unverified in official documentation');
+    });
+
+    test('3. Unsupported limitations produce is_verified=false, evaluation guidance, and do not cite pricing URL', () => {
+      const code = `
+import sys, json
+from engine.provider_qa import ProviderQAEngine
+engine = ProviderQAEngine(db_path=':memory:')
+provider = {'name': 'TestCRM', 'slug': 'testcrm', 'official_website': 'https://testcrm.com', 'source_url': None, 'india_pricing_inr': 500, 'vyohm_owned': 0}
+ans = engine._generate_grounded_answer(provider, 'What are the main limitations?', 'limitations', '2026-11-29', [])
+print(json.dumps({
+    'is_verified': ans['claims'][0]['is_verified'],
+    'source_url': ans['claims'][0]['source_url'],
+    'sources': ans['sources'],
+    'text': ans['answer_text']
+}))
+`;
+      const res = spawnSync(pyExec, ['-c', code], { encoding: 'utf8' });
+      expect(res.status).toBe(0);
+      const output = JSON.parse(res.stdout.trim());
+      expect(output.is_verified).toBe(false);
+      expect(output.source_url).toBeNull();
+      expect(output.sources.some(s => s.url && s.url.includes('/pricing'))).toBe(false);
+      expect(output.text).toContain('Practical evaluation considerations');
+      expect(output.text).toContain('Advisory note');
+    });
+
+    test('4. Correct approved claims generate supported answers with is_verified=true', () => {
+      const code = `
+import sys, json
+from engine.provider_qa import ProviderQAEngine
+engine = ProviderQAEngine(db_path=':memory:')
+provider = {'name': 'TestCRM', 'slug': 'testcrm', 'official_website': 'https://testcrm.com', 'source_url': None, 'india_pricing_inr': 500, 'vyohm_owned': 0}
+supported_claims = [{
+    'claim_category': 'whatsapp_api',
+    'claim_text': 'TestCRM supports native WhatsApp Business API integration via Meta Cloud API',
+    'evidence_text': 'Verified Meta Cloud API integration in vendor documentation.',
+    'source_url': 'https://testcrm.com/whatsapp'
+}]
+ans = engine._generate_grounded_answer(provider, 'Can I capture WhatsApp leads?', 'whatsapp_leads', '2026-11-29', supported_claims)
+print(json.dumps({'is_verified': ans['claims'][0]['is_verified'], 'text': ans['answer_text']}))
+`;
+      const res = spawnSync(pyExec, ['-c', code], { encoding: 'utf8' });
+      expect(res.status).toBe(0);
+      const output = JSON.parse(res.stdout.trim());
+      expect(output.is_verified).toBe(true);
+      expect(output.text).toContain('Yes, TestCRM supports official WhatsApp Business API integration');
+    });
+
+    test('5. Missing claims produce an explicitly unverified answer with is_verified=false', () => {
+      const code = `
+import sys, json
+from engine.provider_qa import ProviderQAEngine
+engine = ProviderQAEngine(db_path=':memory:')
+provider = {'name': 'TestCRM', 'slug': 'testcrm', 'official_website': 'https://testcrm.com', 'source_url': None, 'india_pricing_inr': 500, 'vyohm_owned': 0}
+ans = engine._generate_grounded_answer(provider, 'How does AI lead scoring work?', 'ai_features', '2026-11-29', [])
+print(json.dumps({'is_verified': ans['claims'][0]['is_verified'], 'text': ans['answer_text']}))
+`;
+      const res = spawnSync(pyExec, ['-c', code], { encoding: 'utf8' });
+      expect(res.status).toBe(0);
+      const output = JSON.parse(res.stdout.trim());
+      expect(output.is_verified).toBe(false);
+      expect(output.text).toContain('AI capabilities for TestCRM are currently unverified in official documentation');
+    });
   });
 });

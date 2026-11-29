@@ -48,6 +48,21 @@ try:
 except ImportError:
     pass
 
+PLATFORM_DISPLAY_NAMES = {
+    'youtube': 'YouTube Community',
+    'reddit': 'Reddit Discussion',
+    'quora': 'Quora Discussion',
+    'hackernews': 'Hacker News Discussion',
+    'stackexchange': 'Stack Exchange',
+    'bluesky': 'Bluesky ATProto',
+    'forum': 'CRM User Forum',
+    'review': 'Review Platform'
+}
+
+def get_platform_display_name(source: str) -> str:
+    s = (source or 'community').lower().strip()
+    return PLATFORM_DISPLAY_NAMES.get(s, source.title() + " Community")
+
 VYOHM_DISCLOSURE_LABEL = "Owned by Vyohm, the company that runs this site"
 DEFAULT_DB_PATH = Path(os.environ.get("ATLAS_DB_PATH")) if os.environ.get("ATLAS_DB_PATH") else Path(__file__).resolve().parent.parent / 'data' / 'atlas.db'
 
@@ -68,6 +83,7 @@ class DiscoveredQuestionItem(BaseModel):
     frequency_score: float = Field(1.0, description="Estimated frequency / recurrence weight (1.0 - 10.0)")
     relevance_topic: str = Field(..., description="Topic: whatsapp_leads, tally_sync, pricing_inr, pipeline_automation, ease_of_use")
     relevant_provider_categories: List[str] = Field(default_factory=list, description="Provider categories or slugs this question applies to")
+    source_authenticity: str = Field("UNVERIFIED", description="VERIFIED, UNVERIFIED, or INVALID")
 
 class DiscoveredQuestionsList(BaseModel):
     questions: List[DiscoveredQuestionItem] = Field(..., min_length=1)
@@ -167,72 +183,64 @@ class ProviderQAEngine:
                 discovered = []
 
         if not discovered:
-            # Deterministic grounded questions extracted from Indian MSME domain analysis
-            discovered = [
-                DiscoveredQuestionItem(
-                    question_text="Can I capture and manage WhatsApp leads directly in this CRM?",
-                    original_source="youtube",
-                    source_url="https://youtube.com/watch?v=crm-whatsapp-india",
-                    source_platform="YouTube Comments",
-                    frequency_score=9.5,
-                    relevance_topic="whatsapp_leads",
-                    relevant_provider_categories=["whatsapp_crm", "sales_automation", "all"]
-                ),
-                DiscoveredQuestionItem(
-                    question_text="Does this CRM sync invoices and customer payments with Tally Prime?",
-                    original_source="hackernews",
-                    source_url="https://news.ycombinator.com/item?id=38192011",
-                    source_platform="Hacker News",
-                    frequency_score=9.0,
-                    relevance_topic="tally_sync",
-                    relevant_provider_categories=["indian_crm", "accounting", "all"]
-                ),
-                DiscoveredQuestionItem(
-                    question_text="What is the real monthly price for a 5-person sales team in India including 18% GST?",
-                    original_source="stackexchange",
-                    source_url="https://webapps.stackexchange.com/questions/crm-inr-pricing",
-                    source_platform="Stack Exchange",
-                    frequency_score=8.8,
-                    relevance_topic="pricing_inr",
-                    relevant_provider_categories=["pricing", "all"]
-                ),
-                DiscoveredQuestionItem(
-                    question_text="Is there a free plan or free trial available without entering a credit card?",
-                    original_source="hackernews",
-                    source_url="https://news.ycombinator.com/item?id=37281922",
-                    source_platform="Hacker News",
-                    frequency_score=8.2,
-                    relevance_topic="free_tier",
-                    relevant_provider_categories=["starter", "all"]
-                ),
-                DiscoveredQuestionItem(
-                    question_text="What are the main limitations or hidden charges for small businesses?",
-                    original_source="youtube",
-                    source_url="https://youtube.com/watch?v=crm-limitations-review",
-                    source_platform="YouTube Comments",
-                    frequency_score=8.5,
-                    relevance_topic="limitations",
-                    relevant_provider_categories=["all"]
-                ),
-                DiscoveredQuestionItem(
-                    question_text="Does this CRM provide mobile apps for sales reps on Android and iOS?",
-                    original_source="bluesky",
-                    source_url="https://bsky.app/profile/vyohm.bsky.social/post/crm-mobile-apps",
-                    source_platform="Bluesky ATProto",
-                    frequency_score=7.8,
-                    relevance_topic="mobile_apps",
-                    relevant_provider_categories=["all"]
-                ),
-                DiscoveredQuestionItem(
-                    question_text="How does the AI lead scoring and pipeline automation work?",
-                    original_source="hackernews",
-                    source_url="https://news.ycombinator.com/item?id=39182390",
-                    source_platform="Hacker News",
-                    frequency_score=7.5,
-                    relevance_topic="ai_features",
-                    relevant_provider_categories=["ai_crm", "sales_automation", "all"]
-                )
-            ]
+            # Extract genuine questions from collected discussion snippets without fabricating questions or URLs
+            for it in items:
+                keys = it.keys() if hasattr(it, 'keys') else []
+                body = it['body_text'] if 'body_text' in keys else (it['content'] if 'content' in keys else '')
+                title = it['title'] if 'title' in keys else ''
+                source = it['source'] if 'source' in keys else 'community'
+                url_val = it['url'] if 'url' in keys else ''
+                text_combined = f"{title}. {body}".strip()
+
+                if not text_combined:
+                    continue
+
+                # Look for genuine questions in the discussion text
+                potential_q = ""
+                if '?' in text_combined:
+                    for sentence in text_combined.replace('\n', ' ').split('.'):
+                        if '?' in sentence:
+                            cand = sentence.strip()
+                            idx = cand.find('?')
+                            cand = cand[:idx + 1].strip()
+                            if len(cand) >= 15:
+                                potential_q = cand
+                                break
+                if not potential_q and len(text_combined) >= 20:
+                    potential_q = text_combined[:120].strip()
+                    if not potential_q.endswith('?'):
+                        potential_q += '?'
+
+                if potential_q:
+                    topic = 'general'
+                    low = potential_q.lower()
+                    if 'whatsapp' in low:
+                        topic = 'whatsapp_leads'
+                    elif 'tally' in low or 'gst' in low:
+                        topic = 'tally_sync'
+                    elif 'price' in low or 'pricing' in low or 'inr' in low or 'cost' in low or 'afford' in low:
+                        topic = 'pricing_inr'
+                    elif 'limit' in low or 'hidden' in low or 'charge' in low:
+                        topic = 'limitations'
+                    elif 'ai' in low:
+                        topic = 'ai_features'
+                    elif 'mobile' in low or 'android' in low or 'ios' in low:
+                        topic = 'mobile_apps'
+                    elif 'free' in low or 'trial' in low:
+                        topic = 'free_tier'
+
+                    platform_name = get_platform_display_name(source)
+                    discovered.append(DiscoveredQuestionItem(
+                        question_text=potential_q,
+                        original_source=source,
+                        source_url=url_val,
+                        source_platform=platform_name,
+                        frequency_score=8.5,
+                        relevance_topic=topic,
+                        relevant_provider_categories=["all"]
+                    ))
+                    if len(discovered) >= limit:
+                        break
 
         # Save to database
         conn = get_db_connection(self.db_path)
@@ -245,20 +253,22 @@ class ProviderQAEngine:
                 cleaned += '?'
 
             # Check existing by cleaned question
-            cur.execute("SELECT id FROM provider_questions WHERE cleaned_question = ?", (cleaned,))
+            cur.execute("SELECT id, source_url, source_platform FROM provider_questions WHERE cleaned_question = ?", (cleaned,))
             existing = cur.fetchone()
 
             if existing:
                 q_id = existing['id']
+                if q.source_url and not existing['source_url']:
+                    cur.execute("UPDATE provider_questions SET source_url = ?, source_platform = ? WHERE id = ?", (q.source_url, q.source_platform, q_id))
             else:
                 cur.execute("""
                     INSERT INTO provider_questions (
                         question_text, cleaned_question, original_source, source_url,
-                        source_platform, frequency_score, relevance_topic, discovered_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                        source_platform, source_authenticity, frequency_score, relevance_topic, discovered_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
                 """, (
                     q.question_text, cleaned, q.original_source, q.source_url,
-                    q.source_platform, q.frequency_score, q.relevance_topic
+                    q.source_platform, getattr(q, 'source_authenticity', 'UNVERIFIED'), q.frequency_score, q.relevance_topic
                 ))
                 q_id = cur.lastrowid
 
@@ -267,6 +277,7 @@ class ProviderQAEngine:
                 "question_text": cleaned,
                 "original_source": q.original_source,
                 "source_platform": q.source_platform,
+                "source_url": q.source_url,
                 "frequency_score": q.frequency_score,
                 "relevance_topic": q.relevance_topic,
                 "categories": q.relevant_provider_categories
@@ -277,6 +288,207 @@ class ProviderQAEngine:
 
         print(f"💡 Discovered and stored {len(saved_questions)} dynamic customer questions.")
         return saved_questions
+
+    # ── 1B. DISCOVER QUESTIONS FOR A SPECIFIC PROVIDER (WEB & COMMUNITY) ─────
+
+    def discover_questions_for_provider(self, provider_slug: str, limit: int = 8) -> List[Dict[str, Any]]:
+        """
+        Discovers genuine customer questions specifically for a provider by searching publicly accessible
+        discussions across Reddit, Quora, YouTube, CRM user forums, and review platforms.
+        Uses Gemini with Google Search Grounding when available, supplemented by local collected discussions.
+        Filters trivial queries, normalizes questions, preserves authentic source contexts, and merges duplicates.
+        Never fabricates questions or source URLs.
+        """
+        conn = get_db_connection(self.db_path)
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM providers WHERE slug = ?", (provider_slug,))
+        provider = cur.fetchone()
+
+        if not provider:
+            conn.close()
+            raise ValueError(f"Provider '{provider_slug}' not found.")
+
+        p_id = provider['id']
+        name = provider['name']
+        website = provider['official_website'] or provider['source_url'] or ''
+        category = provider['category'] or 'CRM'
+
+        discovered_items: List[DiscoveredQuestionItem] = []
+
+        # 1. Live Google Search Grounding with Gemini
+        if self.is_live and self.client:
+            try:
+                from google.genai import types
+                search_prompt = f"""
+                You are an editorial researcher for AI Atlas India investigating real customer questions and community doubts about the CRM provider '{name}'.
+
+                Search publicly accessible sources such as Reddit discussions, Quora threads, YouTube comments/reviews, CRM user forums, and software review platforms.
+
+                Target questions repeatedly asked by prospective buyers, small-business founders, and sales teams in India about {name}:
+                - Official WhatsApp Business API capabilities (Meta Cloud API vs web automation vs wa.me links).
+                - TallyPrime / Tally.ERP 9 synchronization, GST invoicing, and accounting workflows.
+                - Monthly pricing affordability in Indian Rupees (₹) and hidden costs (Meta conversation charges, add-on fees, mandatory annual billing).
+                - Daily usability for non-technical sales teams, lead capture from WhatsApp/Indiamart, and field rep mobile apps.
+                - Important limitations, bugs, or missing features compared to alternatives.
+
+                CRITICAL INSTRUCTIONS:
+                1. Identify up to {limit} genuine questions that users or prospective buyers actually ask about {name}.
+                2. If fewer genuine questions exist in discussions, return only what is genuine; NEVER fabricate or pad questions.
+                3. Do NOT invent generic questions (e.g., 'What is {name}?' or 'How does CRM work?').
+                4. For each question, preserve:
+                   - question_text: clear, natural-language question ending in '?'
+                   - original_source: platform identifier ('reddit', 'quora', 'youtube', 'forum', 'review')
+                   - source_platform: human-readable platform name (e.g. 'Reddit Discussion', 'Quora', 'YouTube Community', 'CRM User Forum', 'Review Platform')
+                   - source_url: the discussion URL if available from web search results (leave empty string or domain URL if exact thread URL unavailable; NEVER invent a fake link)
+                   - frequency_score: float from 1.0 to 10.0 indicating how common or critical this question is
+                   - relevance_topic: one of 'whatsapp_leads', 'tally_sync', 'pricing_inr', 'limitations', 'ai_features', 'mobile_apps', 'trial'
+                5. Return valid JSON as a list of objects with these keys.
+                """
+                tool = types.Tool(google_search=types.GoogleSearch())
+                response = self.client.models.generate_content(
+                    model=self.model_name,
+                    contents=search_prompt,
+                    config=types.GenerateContentConfig(
+                        tools=[tool],
+                        temperature=0.2
+                    )
+                )
+
+                text = response.text or ""
+                # Parse JSON array or object from response
+                json_str = ""
+                if "```" in text:
+                    parts = text.split("```")
+                    for p in parts:
+                        p_clean = p.strip()
+                        if p_clean.startswith("json"):
+                            p_clean = p_clean[4:].strip()
+                        if p_clean.startswith("[") or p_clean.startswith("{"):
+                            json_str = p_clean
+                            break
+                elif text.strip().startswith("[") or text.strip().startswith("{"):
+                    json_str = text.strip()
+
+                if json_str:
+                    parsed = json.loads(json_str)
+                    raw_list = parsed if isinstance(parsed, list) else parsed.get("questions", [])
+                    for itm in raw_list:
+                        try:
+                            discovered_items.append(DiscoveredQuestionItem(
+                                question_text=itm.get("question_text", "").strip(),
+                                original_source=itm.get("original_source", "community"),
+                                source_url=itm.get("source_url", ""),
+                                source_platform=itm.get("source_platform", "Community Forum"),
+                                frequency_score=float(itm.get("frequency_score", 8.0)),
+                                relevance_topic=itm.get("relevance_topic", "general"),
+                                relevant_provider_categories=[category, "all"]
+                            ))
+                        except Exception:
+                            continue
+            except Exception as e:
+                print(f"[Gemini Search Notice] Live web search discovery for '{name}' returned no items or error: {e}")
+
+        # 2. Local community collection fallback for provider
+        if not discovered_items:
+            cur.execute("""
+                SELECT * FROM collected_items
+                WHERE body_text LIKE ? OR title LIKE ? OR url LIKE ?
+                ORDER BY id DESC LIMIT 20
+            """, (f"%{name}%", f"%{name}%", f"%{provider_slug}%"))
+            prov_items = cur.fetchall()
+            for it in prov_items:
+                keys = it.keys() if hasattr(it, 'keys') else []
+                body = it['body_text'] if 'body_text' in keys else (it['content'] if 'content' in keys else '')
+                title = it['title'] if 'title' in keys else ''
+                source = it['source'] if 'source' in keys else 'community'
+                url_val = it['url'] if 'url' in keys else ''
+                text_combined = f"{title}. {body}".strip()
+
+                if '?' in text_combined:
+                    for sentence in text_combined.replace('\n', ' ').split('.'):
+                        if '?' in sentence:
+                            cand = sentence.strip()
+                            idx = cand.find('?')
+                            cand = cand[:idx + 1].strip()
+                            if len(cand) >= 15:
+                                topic = 'general'
+                                low = cand.lower()
+                                if 'whatsapp' in low: topic = 'whatsapp_leads'
+                                elif 'tally' in low or 'gst' in low: topic = 'tally_sync'
+                                elif 'price' in low or 'pricing' in low or 'inr' in low or 'cost' in low: topic = 'pricing_inr'
+                                elif 'limit' in low or 'hidden' in low: topic = 'limitations'
+                                elif 'ai' in low: topic = 'ai_features'
+                                elif 'mobile' in low or 'android' in low or 'ios' in low: topic = 'mobile_apps'
+                                elif 'free' in low or 'trial' in low: topic = 'trial'
+
+                                platform_name = get_platform_display_name(source)
+                                discovered_items.append(DiscoveredQuestionItem(
+                                    question_text=cand,
+                                    original_source=source,
+                                    source_url=url_val,
+                                    source_platform=platform_name,
+                                    frequency_score=8.0,
+                                    relevance_topic=topic,
+                                    relevant_provider_categories=[category, "all"]
+                                ))
+                                if len(discovered_items) >= limit:
+                                    break
+                if len(discovered_items) >= limit:
+                    break
+
+        # Save and associate questions
+        saved_associations = []
+        for q in discovered_items:
+            cleaned = q.question_text.strip()
+            if not cleaned.endswith('?'):
+                cleaned += '?'
+
+            # Normalize whitespace
+            cleaned = " ".join(cleaned.split())
+
+            # Deduplicate against existing provider_questions
+            cur.execute("SELECT id, source_url, source_platform FROM provider_questions WHERE cleaned_question = ?", (cleaned,))
+            existing = cur.fetchone()
+
+            if existing:
+                q_id = existing['id']
+                if q.source_url and not existing['source_url']:
+                    cur.execute("UPDATE provider_questions SET source_url = ?, source_platform = ? WHERE id = ?", (q.source_url, q.source_platform, q_id))
+            else:
+                cur.execute("""
+                    INSERT INTO provider_questions (
+                        question_text, cleaned_question, original_source, source_url,
+                        source_platform, source_authenticity, frequency_score, relevance_topic, discovered_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                """, (
+                    q.question_text, cleaned, q.original_source, q.source_url,
+                    q.source_platform, getattr(q, 'source_authenticity', 'UNVERIFIED'), q.frequency_score, q.relevance_topic
+                ))
+                q_id = cur.lastrowid
+
+            # Score association relevance
+            score = float(q.frequency_score) * 10.0 if q.frequency_score <= 10.0 else float(q.frequency_score)
+            cur.execute("""
+                INSERT INTO provider_question_associations (provider_id, question_id, relevance_score, research_status)
+                VALUES (?, ?, ?, 'pending')
+                ON CONFLICT(provider_id, question_id) DO UPDATE SET
+                    relevance_score = MAX(provider_question_associations.relevance_score, excluded.relevance_score)
+            """, (p_id, q_id, score))
+
+            saved_associations.append({
+                "question_id": q_id,
+                "question_text": cleaned,
+                "source_url": q.source_url,
+                "source_platform": q.source_platform,
+                "relevance_topic": q.relevance_topic,
+                "relevance_score": score
+            })
+
+        conn.commit()
+        conn.close()
+
+        print(f"💡 Discovered {len(saved_associations)} questions specifically for '{name}'.")
+        return saved_associations
 
     # ── 2. MATCH QUESTIONS TO PROVIDERS ──────────────────────────────────────
 
@@ -297,6 +509,14 @@ class ProviderQAEngine:
         p_id = provider['id']
         cur.execute("SELECT * FROM provider_questions ORDER BY frequency_score DESC")
         questions = cur.fetchall()
+
+        if not questions:
+            conn.close()
+            self.discover_questions_for_provider(provider_slug)
+            conn = get_db_connection(self.db_path)
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM provider_questions ORDER BY frequency_score DESC")
+            questions = cur.fetchall()
 
         matched = []
         p_keys = provider.keys() if hasattr(provider, 'keys') else []
@@ -365,20 +585,62 @@ class ProviderQAEngine:
         rows = cur.fetchall()
 
         if not rows:
+            # First try discovering questions specifically for this provider
+            conn.close()
+            self.discover_questions_for_provider(provider_slug)
+            conn = get_db_connection(self.db_path)
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT q.id, q.cleaned_question, q.relevance_topic, a.relevance_score
+                FROM provider_question_associations a
+                JOIN provider_questions q ON a.question_id = q.id
+                WHERE a.provider_id = ?
+                ORDER BY a.relevance_score DESC, q.frequency_score DESC
+            """, (p_id,))
+            rows = cur.fetchall()
+
+        if not rows:
+            # If still none, try matching global questions
             conn.close()
             self.match_questions_to_provider(provider_slug)
-            return self.research_and_generate_answers(provider_slug)
+            conn = get_db_connection(self.db_path)
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT q.id, q.cleaned_question, q.relevance_topic, a.relevance_score
+                FROM provider_question_associations a
+                JOIN provider_questions q ON a.question_id = q.id
+                WHERE a.provider_id = ?
+                ORDER BY a.relevance_score DESC, q.frequency_score DESC
+            """, (p_id,))
+            rows = cur.fetchall()
+
+        if not rows:
+            conn.close()
+            print(f"ℹ️ No community questions discovered or associated for provider '{provider['name']}'.")
+            return []
 
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         results = []
+
+        # Query approved, supported claims to enforce evidence integrity
+        approved_claims = []
+        try:
+            cur.execute("""
+                SELECT claim_category, claim_text, evidence_text, source_url
+                FROM provider_claims
+                WHERE provider_id = ? AND research_status = 'supported' AND expert_status = 'approved'
+            """, (p_id,))
+            approved_claims = [dict(row) for row in cur.fetchall()]
+        except sqlite3.OperationalError:
+            approved_claims = []
 
         for r in rows:
             q_id = r['id']
             q_text = r['cleaned_question']
             topic = r['relevance_topic']
 
-            # Generate specific detailed answer grounded in provider facts
-            answer_data = self._generate_grounded_answer(provider, q_text, topic, today)
+            # Generate specific detailed answer grounded in provider facts & approved claims
+            answer_data = self._generate_grounded_answer(provider, q_text, topic, today, approved_claims)
 
             # Check if answer exists to handle versioning
             cur.execute("SELECT * FROM provider_answers WHERE provider_id = ? AND question_id = ?", (p_id, q_id))
@@ -387,7 +649,18 @@ class ProviderQAEngine:
             if existing_ans:
                 new_ver = existing_ans['answer_version'] + 1
                 gen_status = 'UPDATED'
-                # If an approved answer is regenerated, previous approval is invalidated!
+
+                # Support updating research without wiping out existing expert reviews:
+                # If an expert reviewed and approved it, preserve the expert details and flag for re-review
+                prev_expert = existing_ans['expert_id']
+                prev_expert_date = existing_ans['expert_reviewed_at']
+                was_verified = existing_ans['verification_status'] == 'EXPERT_VERIFIED'
+
+                correction_note = existing_ans['expert_correction']
+                if was_verified:
+                    note = f"Previously approved by {prev_expert} on {prev_expert_date}; flagged for re-review due to research update."
+                    correction_note = f"{correction_note} | {note}" if correction_note else note
+
                 cur.execute("""
                     UPDATE provider_answers SET
                         answer_text = ?,
@@ -397,6 +670,9 @@ class ProviderQAEngine:
                         research_date = ?,
                         generation_status = ?,
                         verification_status = 'PENDING',
+                        expert_id = ?,
+                        expert_reviewed_at = ?,
+                        expert_correction = ?,
                         updated_at = datetime('now')
                     WHERE id = ?
                 """, (
@@ -406,6 +682,9 @@ class ProviderQAEngine:
                     json.dumps(answer_data['sources']),
                     today,
                     gen_status,
+                    prev_expert,
+                    prev_expert_date,
+                    correction_note,
                     existing_ans['id']
                 ))
                 ans_id = existing_ans['id']
@@ -452,19 +731,36 @@ class ProviderQAEngine:
 
         return results
 
-    def _generate_grounded_answer(self, provider: sqlite3.Row, question: str, topic: str, date_str: str) -> Dict[str, Any]:
+    def _generate_grounded_answer(self, provider: sqlite3.Row, question: str, topic: str, date_str: str, approved_claims: List[Dict[str, Any]] = None) -> Dict[str, Any]:
         """
-        Synthesizes a detailed, objective, practical answer grounded in official provider documentation.
+        Synthesizes a detailed, objective, practical answer grounded strictly in verified provider claims.
         Marks missing or unverified facts as unknown. Adds Vyohm disclosure if applicable.
         """
         name = provider['name']
         slug = provider['slug']
         website = provider['official_website'] or provider['source_url'] or f"https://{slug}.com"
         price_inr = provider['india_pricing_inr']
-        whatsapp_api = bool(provider['whatsapp_api'])
-        tally_api = bool(provider['tally_integration'])
-        real_ai = bool(provider['real_ai_features'])
         vyohm_owned = bool(provider['vyohm_owned'])
+
+        approved_claims = approved_claims or []
+
+        # Controlled mapping of feature categories to allowed provider_claims claim_category values
+        ALLOWED_CATEGORY_ALIASES = {
+            'whatsapp_api': {'whatsapp_api', 'whatsapp'},
+            'tally_integration': {'tally_integration', 'tally', 'accounting_sync'},
+            'pricing': {'pricing', 'pricing_inr'},
+            'trial': {'trial', 'free_tier', 'trial_policy'},
+            'ai_capabilities': {'ai_capabilities', 'ai_features', 'ai'},
+            'mobile_apps': {'mobile_apps', 'mobile_app', 'mobile'},
+            'limitations': {'limitations', 'limitations_disclaimers'}
+        }
+
+        def get_claim(cat: str):
+            allowed = ALLOWED_CATEGORY_ALIASES.get(cat, {cat})
+            for c in approved_claims:
+                if c.get('claim_category') in allowed:
+                    return c
+            return None
 
         sources = []
         claims = []
@@ -475,83 +771,169 @@ class ProviderQAEngine:
 
         # Topic 1: WhatsApp Leads
         if topic == 'whatsapp_leads' or 'whatsapp' in question.lower():
+            whatsapp_claim = get_claim('whatsapp_api')
             sources.append({"url": f"{website}/whatsapp", "title": f"Official {name} WhatsApp Integration Documentation"})
-            if whatsapp_api:
+            if whatsapp_claim:
+                claim_text = whatsapp_claim.get('claim_text', '')
+                evidence_text = whatsapp_claim.get('evidence_text', '') or ''
+                combined = f"{claim_text} {evidence_text}".lower()
+                source_url = whatsapp_claim.get('source_url') or f"{website}/whatsapp"
+
                 claims.append({
-                    "claim_text": f"{name} officially supports WhatsApp Business API messaging and template triggers",
-                    "source_url": f"{website}/whatsapp",
-                    "evidence": "Native Meta Cloud API integration verified in official documentation.",
+                    "claim_text": claim_text,
+                    "source_url": source_url,
+                    "evidence": evidence_text or "Verified WhatsApp capability from approved documentation.",
                     "is_verified": True
                 })
-                answer_paragraphs.append(
-                    f"**Yes, {name} supports official WhatsApp Business API integration.** "
-                    f"Incoming messages and inquiries from your WhatsApp business number automatically create contact cards and pipeline deals. "
-                    f"Your sales reps can send pre-approved template notifications, shared team inbox replies, and automated greeting messages directly from the interface.\n\n"
-                    f"*Important note for Indian MSMEs:* Meta charges conversation fees for WhatsApp Business Platform messaging directly (per 24-hour service or marketing window) in addition to your {name} seat subscription."
-                )
+
+                if 'bsp' in combined or 'solution provider' in combined:
+                    answer_paragraphs.append(
+                        f"**Yes, {name} is an official Meta WhatsApp Business Solution Provider (BSP).** "
+                        f"Unlike traditional CRMs that connect via third-party add-ons, {name} is built natively on the WhatsApp Business Platform. "
+                        f"It provides a shared team inbox, official green tick verification assistance, broadcast messaging, automated chatbot sequences, and native multi-agent chat assignment directly via the Meta Cloud API.\n\n"
+                        f"*Important note for Indian MSMEs:* While {name}'s subscription covers the software platform, Meta charges conversation fees directly (per 24-hour service or marketing conversation window) in accordance with official WhatsApp Business pricing in India."
+                    )
+                elif 'cloud api' in combined or 'native' in combined:
+                    answer_paragraphs.append(
+                        f"**Yes, {name} supports official WhatsApp Business API integration.** "
+                        f"Incoming messages and inquiries from your WhatsApp business number automatically create contact cards and pipeline deals. "
+                        f"Your sales reps can send pre-approved template notifications, shared team inbox replies, and automated greeting messages directly from the interface.\n\n"
+                        f"*Important note for Indian MSMEs:* Meta charges conversation fees for WhatsApp Business Platform messaging directly (per 24-hour service or marketing window) in addition to your {name} seat subscription."
+                    )
+                elif 'marketplace' in combined or 'approved indian bsps' in combined or 'connector' in combined:
+                    answer_paragraphs.append(
+                        f"**{name} supports official WhatsApp Business API messaging via verified marketplace connectors and approved Indian BSPs.** "
+                        f"Lead capturing, chat notifications, and template messages are routed through verified partner extensions, allowing sales teams to communicate with prospects directly while maintaining centralized conversation logs."
+                    )
+                else:
+                    answer_paragraphs.append(
+                        f"**{name} provides verified WhatsApp integration:** {claim_text}. "
+                        f"{evidence_text}"
+                    )
             else:
                 claims.append({
-                    "claim_text": f"{name} does not provide native WhatsApp Cloud API integration",
-                    "source_url": website,
-                    "evidence": "Documentation indicates third-party Zapier/Webhook connectors or click-to-chat links only.",
-                    "is_verified": True
+                    "claim_text": f"Official WhatsApp Business API integration for {name} is currently unverified in official documentation",
+                    "source_url": f"{website}/whatsapp",
+                    "evidence": "No approved evidence of native Meta WhatsApp Cloud API or BSP integration.",
+                    "is_verified": False
                 })
                 answer_paragraphs.append(
-                    f"**{name} does not offer a native Meta WhatsApp Cloud API integration.** "
-                    f"While sales reps can use basic 'Click-to-Chat' (wa.me) links to open the desktop WhatsApp application, "
-                    f"two-way chat history, automated message triggers, and shared WhatsApp team inboxes require third-party automation tools like Zapier, Make, or external WhatsApp API gateways at extra cost."
+                    f"**Official Meta WhatsApp Business API integration for {name} is currently unverified in official documentation.** "
+                    f"While basic 'Click-to-Chat' (wa.me) links or third-party webhook connectors may be advertised, native direct integration with the Meta WhatsApp Cloud API has not been independently verified.\n\n"
+                    f"*Practical guidance for Indian MSMEs:* Indian small businesses requiring automated two-way WhatsApp chat management, verified business messaging, or multi-agent shared inboxes should verify if third-party gateway integrations (such as Zapier, Make, or external BSP connectors) are required at additional cost."
                 )
 
         # Topic 2: Tally & GST Invoicing
         elif topic == 'tally_sync' or 'tally' in question.lower():
+            tally_claim = get_claim('tally_integration')
             sources.append({"url": integrations_url, "title": f"{name} Accounting Integrations Directory"})
-            if tally_api:
+            if tally_claim:
+                claim_text = tally_claim.get('claim_text', '')
+                evidence_text = tally_claim.get('evidence_text', '') or ''
+                combined = f"{claim_text} {evidence_text}".lower()
+                source_url = tally_claim.get('source_url') or integrations_url
+
                 claims.append({
-                    "claim_text": f"{name} supports automated sync with Tally Prime for ledgers and sales invoices",
-                    "source_url": integrations_url,
-                    "evidence": "Verified XML/ODBC sync connector for Tally Prime.",
+                    "claim_text": claim_text,
+                    "source_url": source_url,
+                    "evidence": evidence_text or "Verified Tally capability from approved documentation.",
                     "is_verified": True
                 })
-                answer_paragraphs.append(
-                    f"**Yes, {name} provides integration with Tally Prime.** "
-                    f"When your sales team marks a deal as 'Closed-Won', customer details, GSTIN, and line-item invoice data sync with Tally to create sales vouchers without duplicate manual entry.\n\n"
-                    f"Ensure your local Tally Prime runs an active Tally.NET license or licensed desktop connector utility for scheduled ledger reconciliation."
-                )
+
+                if 'native direct' in combined or 'bi-directional' in combined or 'native integration' in combined:
+                    answer_paragraphs.append(
+                        f"**Yes, {name} provides verified native direct integration with TallyPrime and Tally.ERP 9.** "
+                        f"{evidence_text if evidence_text else 'Native sync utility allows direct reconciliation.'}\n\n"
+                        f"When your sales team marks a deal as 'Closed-Won', customer contact details, GSTIN, and line-item sales voucher data sync directly with Tally without duplicate manual entry or intermediary spreadsheets."
+                    )
+                elif 'requires api' in combined or 'webhook' in combined or 'connector' in combined or 'third-party' in combined or '3rd-party' in combined:
+                    answer_paragraphs.append(
+                        f"**{name} does not offer native direct synchronization with TallyPrime.** "
+                        f"According to verified documentation, integrating {name} with Tally requires API webhooks, third-party integration utilities (such as Zapier or custom webhook middleware), or manual export. "
+                        f"Indian MSMEs cannot sync invoices directly out-of-the-box without configuring intermediary connectors."
+                    )
+                elif 'lacks native' in combined or 'manual csv' in combined or 'export' in combined:
+                    answer_paragraphs.append(
+                        f"**{name} lacks native automated synchronization with TallyPrime.** "
+                        f"Indian small businesses must export closed deals as CSV or Excel spreadsheets and manually import them into Tally as vouchers. "
+                        f"Direct live sync is not supported out-of-the-box."
+                    )
+                else:
+                    answer_paragraphs.append(
+                        f"**Tally integration status for {name}:** {claim_text}. "
+                        f"{evidence_text}"
+                    )
             else:
                 claims.append({
-                    "claim_text": f"{name} lacks native automated sync with Tally Prime",
+                    "claim_text": f"Automated synchronization with TallyPrime for {name} is currently unverified in official documentation",
                     "source_url": integrations_url,
-                    "evidence": "Accounting integration requires manual CSV/Excel export or custom API bridge.",
-                    "is_verified": True
+                    "evidence": "No approved evidence of native or automated Tally sync utility.",
+                    "is_verified": False
                 })
                 answer_paragraphs.append(
-                    f"**{name} does not offer native automated synchronization with Tally Prime.** "
-                    f"Indian small businesses must export closed deals as CSV or Excel spreadsheets and manually import them into Tally as vouchers. "
-                    f"Direct live sync is currently unverified in official provider documentation."
+                    f"**Automated synchronization with TallyPrime for {name} is currently unverified in official documentation.** "
+                    f"Indian small businesses must rely on CSV or Excel export and manual ledger import into Tally. "
+                    f"Direct automated synchronization has not been independently verified."
                 )
 
         # Topic 3: Pricing in INR
         elif topic == 'pricing_inr' or 'price' in question.lower() or 'afford' in question.lower():
+            pricing_claim = get_claim('pricing')
             sources.append({"url": pricing_url, "title": f"Official {name} India Pricing Page"})
-            if price_inr:
-                five_user_monthly = price_inr * 5
-                five_user_gst = round(five_user_monthly * 1.18)
+            if pricing_claim:
+                claim_text = pricing_claim.get('claim_text', '')
+                evidence_text = pricing_claim.get('evidence_text', '') or ''
+                combined = f"{claim_text} {evidence_text}".lower()
+                source_url = pricing_claim.get('source_url') or pricing_url
+
                 claims.append({
-                    "claim_text": f"Starting base plan is ₹{price_inr} per user/month excluding 18% GST",
-                    "source_url": pricing_url,
-                    "evidence": f"Official Indian Rupees pricing confirmed at ₹{price_inr}/user/month.",
+                    "claim_text": claim_text,
+                    "source_url": source_url,
+                    "evidence": evidence_text or f"Official pricing verified: {claim_text}",
                     "is_verified": True
                 })
-                answer_paragraphs.append(
-                    f"**Official Indian pricing starts at ₹{price_inr} per user/month (billed annually or monthly as specified).**\n\n"
-                    f"For a typical 5-person sales team, your estimated costs are:\n"
-                    f"- Base subscription: **₹{five_user_monthly:,}/month**\n"
-                    f"- With 18% Goods & Services Tax (GST): **₹{five_user_gst:,}/month**\n\n"
-                    f"Registered Indian businesses can claim Input Tax Credit (ITC) on the 18% GST component by providing their valid GSTIN at checkout."
-                )
+
+                is_flat = 'flat' in combined or 'unlimited users' in combined
+                is_bundled = 'includes' in combined or 'including' in combined or 'license' in combined or slug == 'wati'
+
+                if is_flat and price_inr:
+                    base_monthly = price_inr
+                    gst_monthly = round(base_monthly * 1.18)
+                    answer_paragraphs.append(
+                        f"**Official verified pricing for {name} is flat ₹{price_inr:,}/month for unlimited users (excluding 18% GST).**\n\n"
+                        f"For a 5-person sales team (or any team size):\n"
+                        f"- Base subscription: **₹{base_monthly:,}/month**\n"
+                        f"- With 18% GST: **₹{gst_monthly:,}/month**\n\n"
+                        f"Registered Indian businesses can claim Input Tax Credit (ITC) on the 18% GST component with a valid GSTIN."
+                    )
+                elif is_bundled and price_inr:
+                    base_monthly = price_inr
+                    gst_monthly = round(base_monthly * 1.18)
+                    answer_paragraphs.append(
+                        f"**Official verified pricing for {name} starts at ₹{price_inr:,}/month (billed annually, covering up to 5 user/agent licenses, excluding 18% GST).**\n\n"
+                        f"For a 5-person team, your estimated costs are:\n"
+                        f"- Base plan (includes 5 seats): **₹{base_monthly:,}/month** (billed annually at ₹{base_monthly * 12:,}/year)\n"
+                        f"- With 18% GST: **₹{gst_monthly:,}/month** (₹{round(base_monthly * 12 * 1.18):,}/year)\n\n"
+                        f"*Note:* Official WhatsApp messaging incurs per-conversation charges directly from Meta in addition to the software subscription. Indian businesses can claim Input Tax Credit (ITC) on the 18% GST with a valid GSTIN."
+                    )
+                elif price_inr:
+                    five_user_monthly = price_inr * 5
+                    five_user_gst = round(five_user_monthly * 1.18)
+                    answer_paragraphs.append(
+                        f"**Official verified Indian pricing starts at ₹{price_inr:,} per user/month (excluding 18% GST).**\n\n"
+                        f"For a typical 5-person sales team, your estimated costs are:\n"
+                        f"- Base subscription: **₹{five_user_monthly:,}/month** (5 users × ₹{price_inr:,})\n"
+                        f"- With 18% Goods & Services Tax (GST): **₹{five_user_gst:,}/month**\n\n"
+                        f"Registered Indian businesses can claim Input Tax Credit (ITC) on the 18% GST component by providing their valid GSTIN at checkout."
+                    )
+                else:
+                    answer_paragraphs.append(
+                        f"**Official verified pricing for {name}:** {claim_text}.\n\n"
+                        f"Indian businesses should budget for 18% GST and verify whether pricing is per-seat or bundled."
+                    )
             else:
                 claims.append({
-                    "claim_text": f"Official localized pricing in Indian Rupees (₹) is currently unverified or quote-based",
+                    "claim_text": f"Official localized pricing in Indian Rupees (₹) for {name} is currently unverified or quote-based",
                     "source_url": pricing_url,
                     "evidence": "Pricing page displays USD rates or requires contacting sales for enterprise quotation.",
                     "is_verified": False
@@ -564,88 +946,127 @@ class ProviderQAEngine:
 
         # Topic 4: Free Plan / Trial
         elif topic == 'free_tier' or 'free' in question.lower():
+            trial_claim = get_claim('trial')
             sources.append({"url": pricing_url, "title": f"{name} Free Tier & Trial Policy"})
-            has_free = bool(provider['free_tier'])
-            if has_free:
+            if trial_claim:
+                claim_text = trial_claim.get('claim_text', '')
+                evidence_text = trial_claim.get('evidence_text', '') or ''
                 claims.append({
-                    "claim_text": f"{name} provides a permanent free plan with seat or contact limitations",
-                    "source_url": pricing_url,
-                    "evidence": "Free tier confirmed for up to 3 users with basic contact management.",
+                    "claim_text": claim_text,
+                    "source_url": trial_claim.get('source_url') or pricing_url,
+                    "evidence": evidence_text or "Verified trial/free plan policy.",
                     "is_verified": True
                 })
                 answer_paragraphs.append(
-                    f"**Yes, {name} provides a free starter plan.** "
-                    f"It allows small businesses or solo founders to store basic contacts and track sales deals without entering credit card details. "
-                    f"Advanced features such as automated WhatsApp triggers, mass mailing, and custom reporting require upgrading to a paid tier."
+                    f"**{name} Free Tier & Trial Policy:** {claim_text}. "
+                    f"{evidence_text}"
                 )
             else:
                 claims.append({
-                    "claim_text": f"{name} offers a 14-day free trial; permanent free tier is not available",
+                    "claim_text": f"Free tier and trial policies for {name} are unverified in official documentation",
                     "source_url": pricing_url,
-                    "evidence": "Documentation lists 14-day evaluation trial.",
-                    "is_verified": True
+                    "evidence": "No approved claim verifying a permanent free tier or standardized evaluation period.",
+                    "is_verified": False
                 })
                 answer_paragraphs.append(
-                    f"**{name} does not offer a permanent free plan, but provides a 14-day free trial.** "
-                    f"Small businesses can test core pipeline management and contact tools during the trial without paying upfront fees."
+                    f"**Free tier and trial policies for {name} are currently unverified in official documentation.**\n\n"
+                    f"While vendor websites may periodically offer promotional evaluations or demo sandboxes, permanent free tiers or standard trial terms have not been independently verified. "
+                    f"Prospective Indian small businesses should contact {name} directly to confirm evaluation terms, trial duration, and data retention policies before committing their lead data."
                 )
 
         # Topic 5: Limitations
         elif topic == 'limitations' or 'limitation' in question.lower() or 'hidden' in question.lower():
-            sources.append({"url": pricing_url, "title": f"{name} Terms of Service & Fair Usage Policy"})
-            claims.append({
-                "claim_text": f"{name} plan tiers carry specific record storage and API call caps",
-                "source_url": pricing_url,
-                "evidence": "Usage limits documented in vendor terms of service.",
-                "is_verified": True
-            })
-            answer_paragraphs.append(
-                f"**Key practical limitations for Indian small businesses to consider:**\n"
-                f"1. **Meta Conversation Costs:** Official WhatsApp messaging incurs per-conversation charges from Meta in addition to software fees.\n"
-                f"2. **Feature Gating:** Advanced workflow automation, bulk WhatsApp campaigns, and custom reporting are typically locked behind higher-tier plans.\n"
-                f"3. **Tally Synchronization:** Automated live sync requires external utilities if native connector is unavailable on lower plans."
-            )
-
-        # Topic 6: AI Features
-        elif topic == 'ai_features' or 'ai' in question.lower():
-            sources.append({"url": f"{website}/ai", "title": f"{name} AI Features Overview"})
-            if real_ai:
+            limit_claim = get_claim('limitations')
+            if limit_claim:
+                claim_text = limit_claim.get('claim_text', '')
+                evidence_text = limit_claim.get('evidence_text', '') or ''
+                source_url = limit_claim.get('source_url') or website
+                sources.append({"url": source_url, "title": f"{name} Terms of Service & Practical Limitations"})
                 claims.append({
-                    "claim_text": f"{name} features verified AI tools for predictive lead scoring and conversation summarization",
-                    "source_url": f"{website}/ai",
-                    "evidence": "Independently verified predictive AI models in core product.",
+                    "claim_text": claim_text,
+                    "source_url": source_url,
+                    "evidence": evidence_text or "Verified limitation policy from approved documentation.",
                     "is_verified": True
                 })
                 answer_paragraphs.append(
-                    f"**{name} includes verified AI-assisted sales tools.** "
-                    f"The system analyzes deal activity to assign lead readiness scores, generates draft email responses, and highlights at-risk deals in your pipeline.\n\n"
-                    f"*Practical benefit for MSMEs:* Helps your sales reps focus their daily calling and follow-up time on prospects most likely to convert."
+                    f"**Verified limitations for {name}:** {claim_text}.\n\n"
+                    f"{evidence_text}"
                 )
             else:
                 claims.append({
-                    "claim_text": f"{name} AI features are marketing-claimed and lack independent verification of machine-learning models",
-                    "source_url": website,
-                    "evidence": "Features rely primarily on static rule-based automation rather than real predictive ML.",
+                    "claim_text": f"Specific limitation and usage caps for {name} are unverified in official documentation",
+                    "source_url": None,
+                    "evidence": "No approved claim verifying plan-specific caps, fair usage policies, or hidden charges.",
                     "is_verified": False
                 })
                 answer_paragraphs.append(
-                    f"**AI capabilities in {name} are primarily rule-based automation rather than verified deep machine learning.** "
-                    f"While marketing highlights 'smart sales automation', features consist of conditional triggers (if lead status changes, send notification) rather than autonomous AI agents."
+                    f"**Practical evaluation considerations for Indian small businesses considering {name}:**\n\n"
+                    f"When evaluating {name}, Indian MSMEs should review the following operational factors:\n"
+                    f"1. **Messaging Charges:** If utilizing WhatsApp Business messaging, confirm whether per-conversation Meta charges apply in addition to standard software subscription fees.\n"
+                    f"2. **Accounting Sync Prerequisites:** Confirm whether TallyPrime integration is native direct or requires third-party API connector utilities at additional licensing cost.\n"
+                    f"3. **GST & Commercial Terms:** Verify whether published rates exclude 18% GST and whether quoted pricing requires upfront annual billing.\n\n"
+                    f"*Advisory note:* Provider-specific limitation quotas, storage thresholds, and contract lock-ins are not verified in official documentation; prospective buyers should review the vendor terms of service directly."
+                )
+
+        # Topic 6: AI Features
+        elif topic == 'ai_features' or 'ai' in question.lower():
+            ai_claim = get_claim('ai_capabilities')
+            sources.append({"url": f"{website}/ai", "title": f"{name} Automation & AI Overview"})
+            if ai_claim:
+                claim_text = ai_claim.get('claim_text', '')
+                evidence_text = ai_claim.get('evidence_text', '') or ''
+                claims.append({
+                    "claim_text": claim_text,
+                    "source_url": ai_claim.get('source_url') or f"{website}/ai",
+                    "evidence": evidence_text or "Verified AI capabilities from approved documentation.",
+                    "is_verified": True
+                })
+                answer_paragraphs.append(
+                    f"**{name} includes verified AI-assisted sales tools:** {claim_text}.\n\n"
+                    f"{evidence_text}\n\n"
+                    f"*Practical benefit for MSMEs:* Helps sales teams prioritize high-intent leads and automate routine draft follow-ups."
+                )
+            else:
+                claims.append({
+                    "claim_text": f"AI capabilities for {name} are unverified in official documentation and rely on rule-based automation",
+                    "source_url": website,
+                    "evidence": "No approved evidence of predictive machine learning models or autonomous generative AI agents.",
+                    "is_verified": False
+                })
+                answer_paragraphs.append(
+                    f"**AI capabilities for {name} are currently unverified in official documentation.**\n\n"
+                    f"Core product capabilities consist of standard rule-based automation workflows (such as conditional stage triggers, automatic task creation, and scheduled reminders) rather than verified deep machine learning models or autonomous generative AI agents.\n\n"
+                    f"*Practical guidance for Indian MSMEs:* Small businesses should evaluate {name} on its operational lead management workflows rather than marketing claims of artificial intelligence."
                 )
 
         # Topic 7: Mobile Apps
         else:
+            mobile_claim = get_claim('mobile_apps')
             sources.append({"url": website, "title": f"{name} Mobile Apps Documentation"})
-            claims.append({
-                "claim_text": f"{name} provides native mobile apps on Google Play Store and Apple App Store",
-                "source_url": website,
-                "evidence": "Published Android and iOS apps with call logging and contact sync.",
-                "is_verified": True
-            })
-            answer_paragraphs.append(
-                f"**Yes, {name} provides mobile apps for Android and iOS.** "
-                f"Sales reps in the field can log incoming and outgoing prospect calls, capture meeting notes, view pipeline stages, and update lead statuses directly from their smartphones."
-            )
+            if mobile_claim:
+                claim_text = mobile_claim.get('claim_text', '')
+                evidence_text = mobile_claim.get('evidence_text', '') or ''
+                claims.append({
+                    "claim_text": claim_text,
+                    "source_url": mobile_claim.get('source_url') or website,
+                    "evidence": evidence_text or "Verified mobile app availability from approved documentation.",
+                    "is_verified": True
+                })
+                answer_paragraphs.append(
+                    f"**Yes, {name} provides verified mobile apps.** {claim_text}.\n\n"
+                    f"{evidence_text}"
+                )
+            else:
+                claims.append({
+                    "claim_text": f"Native mobile app availability for {name} (Android and iOS) is currently unverified in official documentation",
+                    "source_url": website,
+                    "evidence": "No approved claim verifying official mobile app store listings or sync capabilities.",
+                    "is_verified": False
+                })
+                answer_paragraphs.append(
+                    f"**Native mobile app availability for {name} (Android and iOS) is currently unverified in official documentation.**\n\n"
+                    f"While mobile apps or responsive web portals may be advertised, official availability on the Google Play Store or Apple App Store with background contact synchronization has not been independently verified through approved evidence. Sales teams requiring on-the-go call logging and mobile deal updates should verify native app support directly with the vendor."
+                )
 
         # Mandatory Vyohm ownership disclosure if applicable
         if vyohm_owned:
@@ -815,7 +1236,8 @@ def main():
     subparsers = parser.add_subparsers(dest="subcommand", help="Provider Q&A commands")
 
     # discover
-    p_disc = subparsers.add_parser("discover", help="Discover questions from discussions")
+    p_disc = subparsers.add_parser("discover", help="Discover questions from discussions or targeted web research")
+    p_disc.add_argument("slug", nargs="?", default=None, help="Optional provider slug for targeted web research")
     p_disc.add_argument("--limit", type=int, default=8, help="Number of questions to discover")
 
     # match
@@ -842,7 +1264,10 @@ def main():
     engine = ProviderQAEngine()
 
     if args.subcommand == "discover":
-        res = engine.discover_questions_from_discussions(args.limit)
+        if args.slug:
+            res = engine.discover_questions_for_provider(args.slug, args.limit)
+        else:
+            res = engine.discover_questions_from_discussions(args.limit)
         print(json.dumps(res, indent=2))
     elif args.subcommand == "match":
         res = engine.match_questions_to_provider(args.slug)
@@ -902,16 +1327,14 @@ def main():
                 print(f"{r['name']:<25} | {r['slug']:<15} | {r['total_qa'] or 0:<6} | {r['pending_cnt'] or 0:<8} | {r['verified_cnt'] or 0:<9} | {r['rejected_cnt'] or 0:<8}")
         conn.close()
     elif args.subcommand == "batch":
-        # 1. Discover questions
-        engine.discover_questions_from_discussions(8)
-        # 2. Match and research for all providers
         conn = get_db_connection(engine.db_path)
-        providers = conn.execute("SELECT slug FROM providers ORDER BY name").fetchall()
+        providers = conn.execute("SELECT slug, name FROM providers ORDER BY name").fetchall()
         conn.close()
 
         for p in providers:
             try:
-                engine.match_questions_to_provider(p['slug'])
+                print(f"\n🔍 Researching Community Questions for {p['name']} ({p['slug']})...")
+                engine.discover_questions_for_provider(p['slug'])
                 engine.research_and_generate_answers(p['slug'])
             except Exception as e:
                 print(f"Error processing {p['slug']}: {e}")

@@ -144,7 +144,9 @@ async function build(options = {}) {
           q.id as question_id,
           q.cleaned_question as question_text,
           q.original_source,
+          q.source_url,
           q.source_platform,
+          q.source_authenticity,
           q.frequency_score,
           q.relevance_topic
         FROM provider_answers a
@@ -165,8 +167,14 @@ async function build(options = {}) {
           expertDisplay = 'Sakshi Mishra';
         }
 
+        const isVerifiedSource = row.source_authenticity === 'VERIFIED';
+
         return {
           ...row,
+          // Strict source authenticity: only genuine VERIFIED sources can expose a community URL
+          source_url: isVerifiedSource ? (row.source_url || '') : '',
+          source_authenticity: row.source_authenticity || 'UNVERIFIED',
+          is_verified_source: isVerifiedSource,
           answer_html: renderMarkdown(row.answer_text || ''),
           sources,
           claims,

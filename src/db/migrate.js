@@ -150,18 +150,27 @@ async function migrate() {
   // 5. Create provider_questions, provider_question_associations, and provider_answers tables
   db.prepare(`
     CREATE TABLE IF NOT EXISTS provider_questions (
-      id               INTEGER PRIMARY KEY AUTOINCREMENT,
-      question_text    TEXT NOT NULL,
-      cleaned_question TEXT NOT NULL,
-      original_source  TEXT NOT NULL,
-      source_url       TEXT NOT NULL,
-      source_platform  TEXT NOT NULL,
-      discovered_at    TEXT NOT NULL DEFAULT (datetime('now')),
-      frequency_score  REAL NOT NULL DEFAULT 1.0,
-      relevance_topic  TEXT,
-      created_at       TEXT NOT NULL DEFAULT (datetime('now'))
+      id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+      question_text       TEXT NOT NULL,
+      cleaned_question    TEXT NOT NULL,
+      original_source     TEXT NOT NULL,
+      source_url          TEXT NOT NULL,
+      source_platform     TEXT NOT NULL,
+      source_authenticity TEXT NOT NULL DEFAULT 'UNVERIFIED',
+      discovered_at       TEXT NOT NULL DEFAULT (datetime('now')),
+      frequency_score     REAL NOT NULL DEFAULT 1.0,
+      relevance_topic     TEXT,
+      created_at          TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `).run();
+
+  const pqCols = db.prepare("PRAGMA table_info(provider_questions)").all().map(c => c.name);
+  if (!pqCols.includes('source_authenticity')) {
+    try {
+      db.prepare("ALTER TABLE provider_questions ADD COLUMN source_authenticity TEXT NOT NULL DEFAULT 'UNVERIFIED'").run();
+      console.log("  + Added column 'provider_questions.source_authenticity'");
+    } catch (_) {}
+  }
 
   db.prepare(`
     CREATE TABLE IF NOT EXISTS provider_question_associations (

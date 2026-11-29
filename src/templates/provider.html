@@ -93,7 +93,7 @@
       <div class="faq-section-header">
         <h2 style="font-size: 1.5rem; margin-bottom: 0.25rem;">Questions Small Businesses Are Asking About {{ provider.name }}</h2>
         <p style="color: var(--text-muted); font-size: 0.95rem;">
-          Discovered and prioritized from real community discussions on YouTube, Hacker News, Stack Exchange, and Bluesky. Every factual claim is researched against official vendor documentation.
+          Frequently asked SMB buying questions and verified community discussions evaluated against verified provider specifications. Every factual assertion is cross-referenced with official vendor documentation.
         </p>
       </div>
 
@@ -112,13 +112,36 @@
               </span>
               {% else %}
               <span class="badge-ai">
-                🤖 AI-generated &middot; Awaiting expert review
+                🤖 AI-Generated &mdash; Pending Review
               </span>
               {% endif %}
             </span>
           </summary>
 
           <div class="faq-body">
+            <!-- Question Provenance & Source Attribution -->
+            <div class="faq-discovery-meta" style="margin-bottom: 0.75rem; font-size: 0.85rem; color: #64748b; background: #f8fafc; padding: 0.4rem 0.75rem; border-radius: 4px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+              <div>
+                {% if qa.is_verified_source and qa.source_url %}
+                <span>Discovered community discussion: </span>
+                <a href="{{ qa.source_url }}" target="_blank" rel="noopener nofollow" style="font-weight: 600; color: var(--accent); text-decoration: underline;">
+                  🔗 {{ qa.source_platform or qa.original_source }}
+                </a>
+                {% else %}
+                <span style="display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 500; color: #64748b;">
+                  📋 AI-curated FAQ &mdash; community source not verified
+                </span>
+                {% endif %}
+              </div>
+              <div>
+                {% if qa.is_verified_source %}
+                <span>Researched: <strong>{{ qa.research_date }}</strong></span>
+                {% else %}
+                <span>Evaluated: <strong>{{ qa.research_date }}</strong></span>
+                {% endif %}
+              </div>
+            </div>
+
             <div class="faq-answer-text">
               {{ qa.answer_html | safe }}
             </div>
@@ -146,17 +169,30 @@
               </div>
               <div>
                 <span style="font-size: 0.8rem; color: #64748b;">
+                  {% if qa.is_verified_source %}
                   Source: {{ qa.source_platform or qa.original_source }}
+                  {% else %}
+                  Provenance: AI-Curated FAQ
+                  {% endif %}
                 </span>
               </div>
             </div>
           </div>
         </details>
         {% endfor %}
+
+        <!-- Mandatory Editorial Disclaimer -->
+        <div class="faq-disclaimer" style="margin-top: 1.5rem; padding: 0.85rem 1.25rem; background: #f8fafc; border-left: 4px solid var(--accent, #2563eb); border-radius: 4px; font-size: 0.85rem; color: #475569; line-height: 1.5;">
+          <strong>Editorial Disclaimer:</strong> Questions are discovered from public internet discussions where verified, or curated to address common Indian SMB evaluation topics. Answers are synthesized by AI and verified against official vendor claims; the CRM provider does not directly author these responses.
+        </div>
       {% else %}
-        <div style="background: #ffffff; border: 1px dashed var(--border); border-radius: 8px; padding: 2rem; text-align: center; color: var(--text-muted);">
-          <p>No community questions generated yet for {{ provider.name }}.</p>
-          <p style="font-size: 0.85rem;">Run <code>node src/cli.js provider-faq research {{ provider.slug }}</code> to discover questions and generate answers.</p>
+        <div class="faq-empty-state" style="background: #ffffff; border: 1px dashed var(--border, #cbd5e1); border-radius: 8px; padding: 2.5rem 1.5rem; text-align: center; color: var(--text-muted, #64748b);">
+          <div style="font-size: 2rem; margin-bottom: 0.5rem;">🔍</div>
+          <p style="font-weight: 600; font-size: 1.05rem; color: var(--text, #1e293b); margin-bottom: 0.5rem;">No community questions have been researched yet for {{ provider.name }}.</p>
+          <p style="font-size: 0.9rem; max-width: 520px; margin: 0 auto 1rem auto; color: var(--text-muted, #64748b);">
+            Questions discovered from real user discussions and evaluated against official vendor documentation will appear here once researched.
+          </p>
+          <p style="font-size: 0.85rem; color: #94a3b8; margin: 0;">Run <code>node src/cli.js provider-faq research {{ provider.slug }}</code> to discover questions and generate grounded answers.</p>
         </div>
       {% endif %}
     </section>

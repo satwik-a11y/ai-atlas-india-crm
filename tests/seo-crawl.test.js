@@ -118,6 +118,61 @@ describe('SEO Crawl Endpoints — robots.txt & sitemap.xml', () => {
     expect(robotsContent).toContain('Disallow: /admin');
     expect(robotsContent).toContain('Disallow: /review');
     expect(robotsContent).toContain('Sitemap: https://crm.aiatlasindia.com/sitemap.xml');
+
+    // Verify exact line-by-line structure
+    const lines = robotsContent.trim().split(/\r?\n/).filter(l => l.trim().length > 0);
+    expect(lines).toEqual([
+      'User-agent: *',
+      'Allow: /',
+      'Disallow: /admin',
+      'Disallow: /review',
+      'Sitemap: https://crm.aiatlasindia.com/sitemap.xml'
+    ]);
+  });
+
+  test('2b. RFC 9309 Crawl Rule Verification: Public routes allowed, only admin/review disallowed', () => {
+    const robotsContent = fs.readFileSync(path.join(tmpOutDir, 'robots.txt'), 'utf8');
+
+    // Parse Disallow rules from robots.txt
+    const disallowRules = robotsContent
+      .split(/\r?\n/)
+      .filter(line => line.startsWith('Disallow:'))
+      .map(line => line.replace('Disallow:', '').trim());
+
+    expect(disallowRules).toEqual(['/admin', '/review']);
+
+    // Helper to evaluate if path is blocked under RFC 9309
+    function isBlocked(urlPath) {
+      return disallowRules.some(rule => urlPath.startsWith(rule));
+    }
+
+    // 1. Homepage MUST be crawlable
+    expect(isBlocked('/')).toBe(false);
+    expect(isBlocked('/index.html')).toBe(false);
+
+    // 2. Public provider pages MUST be crawlable
+    const providers = ['corecrm', 'kylas', 'leadsquared', 'salesforce-india', 'telecrm', 'wati', 'zoho-crm'];
+    for (const p of providers) {
+      expect(isBlocked(`/providers/${p}.html`)).toBe(false);
+    }
+
+    // 3. Question and comparison pages MUST be crawlable
+    expect(isBlocked('/questions/sample-question.html')).toBe(false);
+    expect(isBlocked('/comparisons/sample-comparison.html')).toBe(false);
+
+    // 4. Public assets (CSS, JS) MUST be crawlable for proper search engine rendering
+    expect(isBlocked('/tokens.css')).toBe(false);
+    expect(isBlocked('/style.css')).toBe(false);
+    expect(isBlocked('/about.html')).toBe(false);
+
+    // 5. Only admin and review routes MUST be disallowed
+    expect(isBlocked('/admin')).toBe(true);
+    expect(isBlocked('/admin/')).toBe(true);
+    expect(isBlocked('/admin/login')).toBe(true);
+    expect(isBlocked('/admin/dashboard')).toBe(true);
+    expect(isBlocked('/review')).toBe(true);
+    expect(isBlocked('/review/')).toBe(true);
+    expect(isBlocked('/review/claim')).toBe(true);
   });
 
   test('3. sitemap.xml contains canonical domain, homepage, about page, and 7 published providers', () => {
